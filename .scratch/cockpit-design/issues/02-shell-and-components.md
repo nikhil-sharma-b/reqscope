@@ -4,16 +4,18 @@
 
 **Blocked by:** 01
 
-**Status:** done
+**Status:** done (revised for the simplified Cockpit, 2026-11-25)
 
-- [x] Shell anatomy annotated: destination strip, section tabs, top area, main panes, hint bar; heights in cells
-- [x] DestinationStrip variants: nonproduction, production, no environment, origin not approved, credential missing, sending in progress
-- [x] SectionTabs: all five active states plus none; counts; overflow when names don't fit
-- [x] Pane states: unfocused, focused, zoomed, loading, empty, error, scrollable with position indicator
-- [x] Rows (ListRow, EnvRow, RunRow, NavItem): default, selected, selected+unfocused pane, disabled/deprecated, marked (compare), long text truncation
+- [x] Shell: Header (rows 1–2, hidden until a project is open), main slot, HintBar (last row); heights in cells
+- [x] Header variants: no environment, nonproduction, production (filled chip, danger URL and rule), blocked (problem shown after the URL); status shows only when something blocks sending
+- [x] Places: 1 Endpoints, 2 History, 3 Scenarios, each active state
+- [x] Pane states: unfocused, focused, loading, empty, error, scrollable with position indicator; at most two panes per screen
+- [x] Rows (ListRow, SavedRow, EnvRow, RunRow): default, selected, selected+unfocused pane, disabled/deprecated, marked (compare), long text truncation
 - [x] Badges: Method (all verbs incl. HEAD/OPTIONS), Status (1xx–5xx, no response), EnvChip (each classification)
-- [x] Notice tones info/warn/danger/ok, each with title + recovery line; inline vs blocking usage rules
+- [x] Notice tones info/warn/danger/ok; inline vs blocking; blocking confirms use a Choice list or a named key that differs from the key that opened it
 - [x] FieldRow states: filled, contract default (dim), editing with caret, invalid, secret (masked), unresolved variable
-- [x] Hint bar rules: max keys shown, ordering, message area priority (error > progress > info), transient vs sticky messages
-- [x] Focus model written: what h/l/j/k/Tab/Esc/z do in every pane combination; Esc ladder; one focused element at all times
-- [x] Every component lives on 01 Components with variants/properties, no detached copies in screens
+- [x] Choice (selected, description, consequence, meta) and Problem (warn/danger, extra and choices slots, detail) for decisions and blocking failures
+- [x] RequestLine: method, one resolved URL, draft state, source
+- [x] Hint and HintBar: at most 4 hints, primary first in accent, danger hint for production; one message at a time
+- [x] Keys and focus written: global keys only (↑↓ enter esc tab / 1–3 e s ? : q); esc always backs out of the innermost thing; no destructive action on a single letter
+- [x] Every component lives on 02 Components with variants/properties, no detached copies in screens

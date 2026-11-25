@@ -11,7 +11,7 @@
 - [x] Rule: no tinted surface fills; hierarchy comes from borders, bold, dim and colour on text; fills only for selection and status badges (reverse video)
 - [x] Theme config spec: file location, format, per-token overrides, a `terminal` default, and a sample custom theme (the original lime Cockpit)
 - [x] `NO_COLOR` and monochrome rendering shown: every state still readable without colour (glyph + word, never colour alone)
-- [x] Swatch board renders the same screen strip in Terminal dark, Terminal light and the custom theme
+- [x] Swatch board renders the same screen strip in Terminal dark, Terminal light and the custom theme (Theme mode "Custom sample")
 - [x] Contrast checked for text, muted and faint against bg in both terminal modes; faint used only for hints, never for content
 - [x] Glyph set fixed: box drawing (rounded panes), status marks (✓ ✕ ● ○ – ▲), arrows, spinner frames; ASCII fallback for each
 - [x] Cell grid documented: 1 cell = 8.4 × 20 px in the file; reference sizes 80×24, 120×36, 160×48; all spacing in whole cells

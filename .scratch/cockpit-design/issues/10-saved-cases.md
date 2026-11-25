@@ -1,14 +1,14 @@
-# 10: Saved cases
+# 10: Saved requests (cases)
 
-**What to build:** Saving requests as cases and editing their checks and comparison rules.
+**What to build:** Saving requests and editing their checks and comparison rules. Saved requests live under their endpoint on Endpoints (SavedRow); files stay in cases/.
 
 **Blocked by:** 06
 
 **Status:** ready-for-agent
 
-- [ ] Saved list with last result per case; empty state
-- [ ] Save-as-case flow (name, collision)
+- [ ] SavedRow under its endpoint with last result; an endpoint with none shows nothing extra
+- [ ] Save flow from the request (: menu): name, collision
 - [ ] Edit checks: status, header, JSON path assertions; invalid assertion state
 - [ ] Comparison rules: ignored fields; preview of effect
-- [ ] Run a case from the list; duplicate; delete confirm
-- [ ] Unsaved edits: marker in list, quit/leave prompt with save / discard / cancel
+- [ ] Run a saved request; duplicate; delete as a Choice that names what is lost
+- [ ] Unsaved edits: marker on the row; leaving or quitting asks with a Choice list (save / discard, labelled / stay)

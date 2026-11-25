@@ -6,9 +6,9 @@
 
 **Status:** ready-for-agent
 
-- [ ] Environment switcher (production marked, current selected)
-- [ ] Command menu (`:`/Ctrl+p): search, groups, key shown per command, no results
-- [ ] Space key menu levels and Backspace up a level
-- [ ] Keys help (`?`) per screen
-- [ ] Confirm dialog pattern (destructive, production) and toast/notification pattern (success, warning, error, auto-dismiss rules)
-- [ ] Quit with unsaved edits prompt
+- [ ] Environment picker (shared with 09)
+- [ ] Command menu (: / ctrl+p): search, groups, key shown per command when it has one, no results
+- [ ] Keys help (?) per screen: the global keys plus what the hint bar left out
+- [ ] Confirm pattern: Choice list or blocking Notice; destructive options never selected by default and labelled with their consequence
+- [ ] Messages: one at a time in the hint bar (ok, info, warn, danger, progress); auto-dismiss rules
+- [ ] Quit with unsaved edits: Choice list

@@ -8,6 +8,6 @@
 
 - [ ] List: status, method, path, environment, time; pinned runs; empty state
 - [ ] Run detail: sanitized request and response, contract check result
-- [ ] Compare: mark A, mark B, diff view with ignored-field note; identical result state
-- [ ] Reopen as request; pin/unpin; delete confirm
-- [ ] Filter by endpoint/status/environment
+- [ ] Compare: mark two runs (◆), diff view with ignored-field note; identical result state
+- [ ] Reopen as request; pin/unpin; delete as a Choice that names what is lost
+- [ ] Find (/) by endpoint, status or environment
