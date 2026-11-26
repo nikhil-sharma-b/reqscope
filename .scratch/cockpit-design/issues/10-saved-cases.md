@@ -4,11 +4,11 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] SavedRow under its endpoint with last result; an endpoint with none shows nothing extra
-- [ ] Save flow from the request (: menu): name, collision
-- [ ] Edit checks: status, header, JSON path assertions; invalid assertion state
-- [ ] Comparison rules: ignored fields; preview of effect
-- [ ] Run a saved request; duplicate; delete as a Choice that names what is lost
-- [ ] Unsaved edits: marker on the row; leaving or quitting asks with a Choice list (save / discard, labelled / stay)
+- [x] SavedRow under its endpoint with last result; an endpoint with none shows nothing extra
+- [x] Save flow from the request (: menu): name, collision
+- [x] Edit checks: status, header, JSON path assertions; invalid assertion state
+- [x] Comparison rules: ignored fields; preview of effect
+- [x] Run a saved request; duplicate; delete as a Choice that names what is lost
+- [x] Unsaved edits: marker on the row; leaving or quitting asks with a Choice list (save / discard, labelled / stay)
