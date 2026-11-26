@@ -4,10 +4,10 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] List: status, method, path, environment, time; pinned runs; empty state
-- [ ] Run detail: sanitized request and response, contract check result
-- [ ] Compare: mark two runs (◆), diff view with ignored-field note; identical result state
-- [ ] Reopen as request; pin/unpin; delete as a Choice that names what is lost
-- [ ] Find (/) by endpoint, status or environment
+- [x] List: status, method, path, environment, time; pinned runs; empty state
+- [x] Run detail: sanitized request and response, contract check result
+- [x] Compare: mark two runs (◆), diff view with ignored-field note; identical result state
+- [x] Reopen as request; pin/unpin; delete as a Choice that names what is lost
+- [x] Find (/) by endpoint, status or environment
