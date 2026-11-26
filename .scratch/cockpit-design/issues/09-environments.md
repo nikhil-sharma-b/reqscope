@@ -4,7 +4,7 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-agent
+**Status:** done (03 Screens › 09 · Environments and credentials, V1–V12 and rules)
 
 - [x] Environment picker (e): Choice list with the base URL as meta, current selected, production marked; "Manage environments" opens the full screen
 - [x] Manage screen: list with in-use marker and classification; empty base URL warning
