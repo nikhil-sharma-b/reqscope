@@ -12,3 +12,5 @@
 - [x] Approve protected logins step (reuses the 07 gate)
 - [x] Running: per-step progress, esc cancels
 - [x] Passed summary; failed step with expected vs actual, skipped steps; re-run all / from failed step as a Choice list
+
+**Design notes:** Approving a protected login step (P10) is a blocking Notice with a Choice list, Cancel selected, never a single-letter key (changed in 15, 2026-11-26).
