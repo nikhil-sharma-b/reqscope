@@ -599,7 +599,7 @@ func (m *Model) envBadge(short bool) string {
 		return warnStyle.Render("no environment") + quiet.Render(" ("+m.keys.key(actEnvironment)+")")
 	}
 	if e.Classification == "production" {
-		return prod.Render("▲ " + e.Name)
+		return prod.Render("▲ PRODUCTION") + " " + e.Name
 	}
 	return okStyle.Render("●") + " " + e.Name
 }
