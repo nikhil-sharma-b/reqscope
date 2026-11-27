@@ -344,7 +344,7 @@ func (m *Model) reportViewer(name string, r project.ScenarioReport) modal {
 		for _, c := range step.Exchange.Checks {
 			mark, style := "✓", okStyle
 			if c.Outcome == "failed" {
-				mark, style = "✗", badStyle
+				mark, style = "✕", badStyle
 			}
 			lines = append(lines, "    "+style.Render(mark)+" "+c.Kind+" "+quiet.Render(c.Outcome+" "+c.Message))
 		}
@@ -611,7 +611,7 @@ func (m *Model) viewRun(r project.Run) {
 	for _, c := range ex.Checks {
 		mark := okStyle.Render("✓")
 		if c.Outcome == "failed" {
-			mark = badStyle.Render("✗")
+			mark = badStyle.Render("✕")
 		}
 		lines = append(lines, mark+" "+c.Kind+" "+quiet.Render(c.Outcome+" "+c.Message))
 	}

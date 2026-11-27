@@ -44,6 +44,7 @@ const (
 	flashInfo flashKind = iota
 	flashOK
 	flashErr
+	flashWarn
 )
 
 // flash is the one-line answer to the last key press. It stays until the
@@ -183,13 +184,17 @@ func Run(root, keys string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	d := detectDisplay(os.Getenv, out)
+	theme, warning := resolveTheme(os.Getenv, d)
+	applyTheme(theme, d)
 	m, err := New(root, c)
 	if err != nil {
 		return err
 	}
+	if warning != "" {
+		m.warn(warning)
+	}
 	p := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out))
-	// The terminal's background picks the palette's light or dark variant.
-	go p.Send(tea.RequestBackgroundColor())
 	_, err = p.Run()
 	return err
 }
@@ -199,8 +204,6 @@ func (m *Model) Init() tea.Cmd { return m.poll(0) }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.BackgroundColorMsg:
-		applyTheme(msg.IsDark())
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
 	case loadedMsg:
@@ -228,8 +231,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) say(text string) { m.flash = flash{m.credentials.Sanitize(text), flashInfo} }
-func (m *Model) ok(text string)  { m.flash = flash{m.credentials.Sanitize(text), flashOK} }
+func (m *Model) say(text string)  { m.flash = flash{m.credentials.Sanitize(text), flashInfo} }
+func (m *Model) ok(text string)   { m.flash = flash{m.credentials.Sanitize(text), flashOK} }
+func (m *Model) warn(text string) { m.flash = flash{m.credentials.Sanitize(text), flashWarn} }
 func (m *Model) fail(err error) {
 	if err != nil {
 		m.flash = flash{m.credentials.Sanitize(sentence(err.Error())), flashErr}
@@ -515,7 +519,7 @@ func (m *Model) View() tea.View {
 	if m.modal != nil {
 		lines = m.overlay(lines, width, height)
 	}
-	content := m.credentials.Sanitize(strings.Join(lines, "\n"))
+	content := toASCII(m.credentials.Sanitize(strings.Join(lines, "\n")))
 	v := tea.NewView(content)
 	v.AltScreen = true
 	if m.root != "" && m.credErr == nil {
@@ -595,7 +599,7 @@ func (m *Model) envBadge(short bool) string {
 		return warnStyle.Render("no environment") + quiet.Render(" ("+m.keys.key(actEnvironment)+")")
 	}
 	if e.Classification == "production" {
-		return prod.Render(e.Name)
+		return prod.Render("▲ " + e.Name)
 	}
 	return okStyle.Render("●") + " " + e.Name
 }
@@ -608,7 +612,9 @@ func (m *Model) footer(width int) []string {
 		case flashOK:
 			style, mark = okStyle, "✓ "
 		case flashErr:
-			style, mark = badStyle, "✗ "
+			style, mark = badStyle, "✕ "
+		case flashWarn:
+			style, mark = warnStyle, "▲ "
 		}
 		wrapped := strings.Split(ansi.Wrap(mark+m.flash.text, max(1, width-2), " /"), "\n")
 		if len(wrapped) > 3 {
@@ -623,7 +629,7 @@ func (m *Model) footer(width int) []string {
 		return []string{pad(" "+keyStyle.Render(strings.Join(m.leader.path, " "))+quiet.Render(" …")+"   "+hint("esc", "close")+"   "+hint("backspace", "up"), width)}
 	}
 	if m.busy != nil {
-		return []string{pad(" "+accent.Render("◌ ")+m.busy.label+"   "+hint("esc", "cancel"), width)}
+		return []string{pad(" "+accent.Render("● ")+m.busy.label+"   "+hint("esc", "cancel"), width)}
 	}
 	right := ""
 	hints := m.footerHints()

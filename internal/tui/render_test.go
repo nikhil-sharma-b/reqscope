@@ -163,7 +163,7 @@ func TestSelectionKeepsMethodColoursAndStaysOnScreen(t *testing.T) {
 		t.Fatalf("the last endpoint is not selected on screen:\n%s", ansi.Strip(view))
 	}
 	// The band sits under each span rather than replacing their colours.
-	if !strings.Contains(selectedLine, methodStyle(e.Method).Background(selectionColor).Render(pad(e.Method, 7))) {
+	if !strings.Contains(selectedLine, selectedStyle(methodStyle(e.Method)).Render(pad(e.Method, 7))) {
 		t.Fatalf("selected row lost its method colour: %q", selectedLine)
 	}
 }

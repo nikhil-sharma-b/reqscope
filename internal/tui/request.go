@@ -613,7 +613,7 @@ func (m *Model) responseLines(d *draft, width, height int, focused bool) ([]stri
 		mark, style := "✓", okStyle
 		switch c.Outcome {
 		case "failed":
-			mark, style = "✗", badStyle
+			mark, style = "✕", badStyle
 		case "passed":
 		default:
 			mark, style = "•", quiet

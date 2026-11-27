@@ -10,83 +10,126 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// The palette borrows its loud colours from the subject: HTTP methods use the
-// hues Swagger UI made familiar, and response codes reuse them by class.
-// Everything else is quiet so those colours carry meaning. A single violet
-// marks where keys land: the focused title, key names and the cursor.
-type palette struct {
-	quiet, rule, border, accent         color.Color
-	get, post, put, patch, del, neutral color.Color
-	selection, badgeText                color.Color
+// Every colour is a slot in the user's terminal palette, never a fixed hex
+// value, so the screens look like the rest of their terminal. A Theme maps each
+// token to a slot or an SGR attribute; a personal theme file may override any
+// of them. Fills are reserved for the selection row, status badges and the
+// production chip, and all three are reverse video.
+
+// token is one Theme entry: an optional colour (nil is the terminal's default)
+// and the attributes drawn with it.
+type token struct {
+	color              color.Color
+	bold, dim, reverse bool
 }
 
-func paletteFor(dark bool) palette {
-	pick, c := lipgloss.LightDark(dark), lipgloss.Color
-	return palette{
-		quiet:     pick(c("#667080"), c("#8b93a1")),
-		rule:      pick(c("#d5dae1"), c("#3a404a")),
-		border:    pick(c("#aab2bf"), c("#4f5866")),
-		accent:    pick(c("#6f42c1"), c("#b392f0")),
-		get:       pick(c("#1f6fc5"), c("#61affe")),
-		post:      pick(c("#1a8a55"), c("#49cc90")),
-		put:       pick(c("#b26a00"), c("#fca130")),
-		patch:     pick(c("#0f8a78"), c("#50e3c2")),
-		del:       pick(c("#c62828"), c("#f93e3e")),
-		neutral:   pick(c("#6b7480"), c("#9aa4b2")),
-		selection: pick(c("#e6e9ef"), c("#2a2f3a")),
-		badgeText: pick(c("#ffffff"), c("#14161a")),
+// Theme is the full token set, as tabled on 01 Foundations.
+type Theme struct {
+	Bg, Text, Muted, Faint, Line, Accent, OnAccent token
+	OK, Warn, Danger, Info, Selection              token
+}
+
+// terminalTheme is the default: the terminal's own 16-colour palette.
+func terminalTheme() Theme {
+	return Theme{
+		Muted:     token{dim: true},
+		Faint:     token{color: ansi.BrightBlack},
+		Line:      token{color: ansi.BrightBlack},
+		Accent:    token{color: ansi.Cyan},
+		OK:        token{color: ansi.Green},
+		Warn:      token{color: ansi.Yellow},
+		Danger:    token{color: ansi.Red},
+		Info:      token{color: ansi.Blue},
+		Selection: token{reverse: true},
 	}
 }
 
+// display is what the terminal can show.
+type display struct {
+	noColor bool // NO_COLOR or TERM=dumb: drop every colour SGR
+	ansi256 bool // the terminal reports 256 colours
+	ascii   bool // the locale is not UTF-8, or REQSCOPE_ASCII=1
+}
+
+var current display
+
 var (
-	quiet, ruleStyle, accent, accentBold, bold    lipgloss.Style
-	okStyle, warnStyle, badStyle, infoStyle       lipgloss.Style
-	getStyle, postStyle, putStyle, patchStyle     lipgloss.Style
-	delStyle, neutralStyle, selBG                 lipgloss.Style
-	okBadge, warnBadge, badBadge, infoBadge, prod lipgloss.Style
-	cursorStyle, borderStyle, tabPill, keyStyle   lipgloss.Style
-	selectionColor                                color.Color
+	quiet, faint, ruleStyle, accent, accentBold, bold lipgloss.Style
+	okStyle, warnStyle, badStyle, infoStyle           lipgloss.Style
+	getStyle, postStyle, putStyle, patchStyle         lipgloss.Style
+	delStyle, neutralStyle, selBG                     lipgloss.Style
+	okBadge, warnBadge, badBadge, infoBadge, prod     lipgloss.Style
+	cursorStyle, borderStyle, tabPill, keyStyle       lipgloss.Style
+	selection                                         token
+	onAccent                                          token
 )
 
 // lipglossStyle lets files that only pass styles around skip the import.
 type lipglossStyle = lipgloss.Style
 
 // lipglossPlain is the terminal's own colours.
-var lipglossPlain = lipgloss.NewStyle()
+var lipglossPlain lipgloss.Style
 
-func init() { applyTheme(true) }
+func init() { applyTheme(terminalTheme(), display{}) }
 
-// applyTheme rebuilds the styles once the terminal reports its background.
-// Until then the dark variant is assumed, as most terminals are.
-func applyTheme(dark bool) {
-	p := paletteFor(dark)
-	s := lipgloss.NewStyle
-	quiet = s().Foreground(p.quiet)
-	ruleStyle = s().Foreground(p.rule)
-	accent = s().Foreground(p.accent)
-	accentBold = s().Foreground(p.accent).Bold(true)
-	bold = s().Bold(true)
-	getStyle = s().Foreground(p.get).Bold(true)
-	postStyle = s().Foreground(p.post).Bold(true)
-	putStyle = s().Foreground(p.put).Bold(true)
-	patchStyle = s().Foreground(p.patch).Bold(true)
-	delStyle = s().Foreground(p.del).Bold(true)
-	neutralStyle = s().Foreground(p.neutral).Bold(true)
-	okStyle = s().Foreground(p.post)
-	infoStyle = s().Foreground(p.get)
-	warnStyle = s().Foreground(p.put)
-	badStyle = s().Foreground(p.del)
-	selectionColor = p.selection
-	selBG = s().Background(p.selection)
-	badge := func(bg color.Color) lipgloss.Style {
-		return s().Background(bg).Foreground(p.badgeText).Bold(true).Padding(0, 1)
+// paint draws text in a token.
+func paint(t token) lipgloss.Style {
+	s := lipgloss.NewStyle().Bold(t.bold).Faint(t.dim).Reverse(t.reverse)
+	if t.color != nil && !current.noColor {
+		s = s.Foreground(t.color)
 	}
-	okBadge, infoBadge, warnBadge, badBadge = badge(p.post), badge(p.get), badge(p.put), badge(p.del)
-	prod = badge(p.del)
-	cursorStyle = s().Reverse(true)
-	borderStyle = s().Foreground(p.border)
-	tabPill = s().Background(p.accent).Foreground(p.badgeText).Bold(true).Padding(0, 1)
-	keyStyle = s().Foreground(p.accent).Bold(true)
+	return s
+}
+
+// badge is a reversed fill in the token's colour. A custom onAccent becomes
+// the text colour, since reverse swaps it into the foreground.
+func badge(t token) lipgloss.Style {
+	s := paint(t).Bold(true).Reverse(true).Padding(0, 1)
+	if onAccent.color != nil && !current.noColor {
+		s = s.Background(onAccent.color)
+	}
+	return s
+}
+
+// selectedStyle lays the selection token over a style.
+func selectedStyle(s lipgloss.Style) lipgloss.Style {
+	if selection.reverse {
+		s = s.Reverse(true)
+	}
+	if selection.bold {
+		s = s.Bold(true)
+	}
+	if selection.color != nil && !current.noColor {
+		s = s.Background(selection.color)
+	}
+	return s
+}
+
+// applyTheme rebuilds every style from a theme and the terminal's abilities.
+func applyTheme(th Theme, d display) {
+	current = d
+	selection, onAccent = th.Selection, th.OnAccent
+	lipglossPlain = paint(th.Text)
+	quiet = paint(th.Muted)
+	faint = paint(th.Faint)
+	ruleStyle = paint(th.Line)
+	borderStyle = paint(th.Line)
+	accent = paint(th.Accent)
+	accentBold = paint(th.Accent).Bold(true)
+	keyStyle = accentBold
+	bold = paint(th.Text).Bold(true)
+	okStyle, warnStyle, badStyle, infoStyle = paint(th.OK), paint(th.Warn), paint(th.Danger), paint(th.Info)
+	getStyle = infoStyle.Bold(true)
+	postStyle = okStyle.Bold(true)
+	putStyle = warnStyle.Bold(true)
+	patchStyle = accentBold
+	delStyle = badStyle.Bold(true)
+	neutralStyle = quiet.Bold(true)
+	selBG = selectedStyle(lipgloss.NewStyle())
+	okBadge, infoBadge, warnBadge, badBadge = badge(th.OK), badge(th.Info), badge(th.Warn), badge(th.Danger)
+	prod = badge(th.Danger)
+	tabPill = badge(th.Accent)
+	cursorStyle = lipgloss.NewStyle().Reverse(true)
 }
 
 func methodStyle(method string) lipgloss.Style {
@@ -109,15 +152,15 @@ func methodStyle(method string) lipgloss.Style {
 func statusBadge(code int, text string) string {
 	switch {
 	case code >= 500:
-		return badBadge.Render(text)
+		return badBadge.Render("✕ " + text)
 	case code >= 400:
-		return warnBadge.Render(text)
+		return warnBadge.Render("✕ " + text)
 	case code >= 300:
-		return infoBadge.Render(text)
+		return infoBadge.Render("✓ " + text)
 	case code >= 200:
-		return okBadge.Render(text)
+		return okBadge.Render("✓ " + text)
 	}
-	return badBadge.Render(text)
+	return badBadge.Render("✕ " + text)
 }
 
 func statusStyle(code int) lipgloss.Style {
@@ -158,7 +201,7 @@ func pad(text string, width int) string {
 		return ""
 	}
 	if ansi.StringWidth(text) > width {
-		text = ansi.Truncate(text, width, "…")
+		text = ansi.Truncate(text, width, ellipsis())
 	}
 	return text + strings.Repeat(" ", max(0, width-ansi.StringWidth(text)))
 }
@@ -169,7 +212,7 @@ func clip(text string, width int) string {
 		return ""
 	}
 	if ansi.StringWidth(text) > width {
-		return ansi.Truncate(text, width, "…")
+		return ansi.Truncate(text, width, ellipsis())
 	}
 	return text
 }
@@ -285,7 +328,7 @@ func join(height int, parts ...[]string) []string {
 
 // hint renders one key and what it does, as the footer and modals show them.
 func hint(key, label string) string {
-	return keyStyle.Render(key) + " " + quiet.Render(label)
+	return keyStyle.Render(key) + " " + faint.Render(label)
 }
 
 // span is a run of text in one style. Rows are built from spans so the
@@ -311,7 +354,7 @@ func row(spans []span, width int, selected bool) string {
 		text := s.text
 		w := ansi.StringWidth(text)
 		if used+w > width {
-			text = ansi.Truncate(text, width-used, "…")
+			text = ansi.Truncate(text, width-used, ellipsis())
 			w = ansi.StringWidth(text)
 		}
 		if text == "" {
@@ -319,7 +362,7 @@ func row(spans []span, width int, selected bool) string {
 		}
 		style := s.style
 		if selected {
-			style = style.Background(selectionColor)
+			style = selectedStyle(style)
 		}
 		b.WriteString(style.Render(text))
 		used += w

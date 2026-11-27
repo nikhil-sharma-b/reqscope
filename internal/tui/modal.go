@@ -351,7 +351,7 @@ func (p *pickerModal) content(m *Model, width, height int) (string, []string, []
 		if keyWidth > 0 {
 			k := pad(item.key, keyWidth)
 			if i == p.cursor {
-				line += selBG.Render(" ") + accentBold.Background(selectionColor).Render(k)
+				line += selBG.Render(" ") + selectedStyle(accentBold).Render(k)
 			} else {
 				line += " " + accentBold.Render(k)
 			}
