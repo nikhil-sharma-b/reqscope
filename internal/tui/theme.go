@@ -53,6 +53,18 @@ type display struct {
 
 var current display
 
+// ground is the active theme's screen background and text colour.
+var ground [2]color.Color
+
+// themeGround is the colours the terminal is asked to use for its own
+// background and foreground: nil, the terminal's, unless a theme sets them.
+func themeGround() (bg, fg color.Color) {
+	if current.noColor {
+		return nil, nil
+	}
+	return ground[0], ground[1]
+}
+
 var (
 	quiet, faint, ruleStyle, accent, accentBold, bold lipgloss.Style
 	okStyle, warnStyle, badStyle, infoStyle           lipgloss.Style
@@ -108,6 +120,7 @@ func selectedStyle(s lipgloss.Style) lipgloss.Style {
 // applyTheme rebuilds every style from a theme and the terminal's abilities.
 func applyTheme(th Theme, d display) {
 	current = d
+	ground = [2]color.Color{th.Bg.color, th.Text.color}
 	selection, onAccent = th.Selection, th.OnAccent
 	lipglossPlain = paint(th.Text)
 	quiet = paint(th.Muted)

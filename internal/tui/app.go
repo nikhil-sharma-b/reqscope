@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -106,6 +108,10 @@ type Model struct {
 	leader     *leaderState
 	leaderRoot *leaderGroup
 	busy       *busy
+	// spinFrame is the busy spinner's frame; spinning tells the ticker
+	// goroutine a job is running.
+	spinFrame int
+	spinning  atomic.Bool
 
 	editorDone func(text string, err error) tea.Cmd
 
@@ -195,6 +201,7 @@ func Run(root, keys string, in io.Reader, out io.Writer) error {
 		m.warn(warning)
 	}
 	p := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out))
+	go m.spin(p.Send)
 	_, err = p.Run()
 	return err
 }
@@ -202,7 +209,30 @@ func Run(root, keys string, in io.Reader, out io.Writer) error {
 // Init looks for outside changes straight away, then once a second.
 func (m *Model) Init() tea.Cmd { return m.poll(0) }
 
+// Update handles a message and keeps the spinner turning while a job runs.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(spinnerMsg); ok {
+		m.spinFrame++
+	}
+	model, cmd := m.update(msg)
+	m.spinning.Store(m.busy != nil)
+	return model, cmd
+}
+
+// spinnerMsg advances the busy spinner by one frame.
+type spinnerMsg struct{}
+
+// spin sends a frame every 100 ms while a job runs, and nothing otherwise,
+// so an idle screen is not redrawn. It never ends: the program owns it.
+func (m *Model) spin(send func(tea.Msg)) {
+	for range time.Tick(100 * time.Millisecond) {
+		if m.spinning.Load() {
+			send(spinnerMsg{})
+		}
+	}
+}
+
+func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
@@ -522,6 +552,9 @@ func (m *Model) View() tea.View {
 	content := toASCII(m.credentials.Sanitize(strings.Join(lines, "\n")))
 	v := tea.NewView(content)
 	v.AltScreen = true
+	// A custom theme may set the screen ground and text colour; the terminal
+	// palette leaves both to the terminal.
+	v.BackgroundColor, v.ForegroundColor = themeGround()
 	if m.root != "" && m.credErr == nil {
 		v.WindowTitle = m.credentials.Sanitize(m.data.snapshot.Manifest.Name) + " — reqscope"
 	}
@@ -629,7 +662,7 @@ func (m *Model) footer(width int) []string {
 		return []string{pad(" "+keyStyle.Render(strings.Join(m.leader.path, " "))+quiet.Render(" …")+"   "+hint("esc", "close")+"   "+hint("backspace", "up"), width)}
 	}
 	if m.busy != nil {
-		return []string{pad(" "+accent.Render("● ")+m.busy.label+"   "+hint("esc", "cancel"), width)}
+		return []string{pad(" "+accent.Render(spinnerFrames[m.spinFrame%len(spinnerFrames)]+" ")+m.busy.label+"   "+hint("esc", "cancel"), width)}
 	}
 	right := ""
 	hints := m.footerHints()

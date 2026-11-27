@@ -236,3 +236,42 @@ func TestASCIIGlyphs(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomThemeSetsScreenGround(t *testing.T) {
+	th, err := loadTheme(writeTheme(t, "theme: x\ntokens:\n  bg: 0\n  text: 15\n"), display{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	useTheme(t, th, display{})
+	v := fixture(t, 3).View()
+	if v.BackgroundColor == nil || v.ForegroundColor == nil {
+		t.Fatal("a theme's bg and text colour the screen ground")
+	}
+	useTheme(t, th, display{noColor: true})
+	if v := fixture(t, 3).View(); v.BackgroundColor != nil {
+		t.Fatal("NO_COLOR leaves the ground to the terminal")
+	}
+	useTheme(t, terminalTheme(), display{})
+	if v := fixture(t, 3).View(); v.BackgroundColor != nil || v.ForegroundColor != nil {
+		t.Fatal("the terminal palette never paints the ground")
+	}
+}
+
+func TestBusySpinnerTurns(t *testing.T) {
+	useTheme(t, terminalTheme(), display{})
+	m := fixture(t, 3)
+	m.busy = &busy{label: "Sending"}
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	if !m.spinning.Load() {
+		t.Fatal("a running job turns the spinner on")
+	}
+	first := ansi.Strip(m.View().Content)
+	m.Update(spinnerMsg{})
+	if second := ansi.Strip(m.View().Content); first == second || !strings.Contains(second, spinnerFrames[1]) {
+		t.Fatal("each tick shows the next frame")
+	}
+	m.busy = nil
+	if m.Update(spinnerMsg{}); m.spinning.Load() {
+		t.Fatal("the spinner stops with the job")
+	}
+}
