@@ -6,15 +6,15 @@
 
 **Blocked by:** 02 — Cockpit shell and key model
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] L1 Welcome has no header; choices are Import a spec (selected), Create an empty project, and recent projects; recent projects whose folder is gone are left out
-- [ ] Recent projects are remembered per user outside any project and never committed
-- [ ] L2 Create project: one name field prefilled from the folder; the project goes in the current folder; one line names the files written
-- [ ] L3 an invalid name shows the reason on the field row and enter stays disabled until it passes
-- [ ] L4 folder not writable and L5 project open in another window are Problems with cause, fix and choices; a crashed window's lock is cleared automatically, never by a key
-- [ ] L6 an unfinished save that conflicts with a file offers Show differences (selected) or keep the file on disk, labelled with what it discards
-- [ ] L7 newer project format and L8 broken reqscope.yaml (with the excerpt and the line to fix) are Problems
-- [ ] L9 after creating, Endpoints opens with an empty state whose one action is import and a ✓ message
-- [ ] L10 a recovered save opens Endpoints with a ✓ message and no blocking screen
-- [ ] Tests cover each path from launch, including the lock held by another running window
+- [x] L1 Welcome has no header; choices are Import a spec (selected), Create an empty project, and recent projects; recent projects whose folder is gone are left out
+- [x] Recent projects are remembered per user outside any project and never committed
+- [x] L2 Create project: one name field prefilled from the folder; the project goes in the current folder; one line names the files written
+- [x] L3 an invalid name shows the reason on the field row and enter stays disabled until it passes
+- [x] L4 folder not writable and L5 project open in another window are Problems with cause, fix and choices; a crashed window's lock is cleared automatically, never by a key
+- [x] L6 an unfinished save that conflicts with a file offers Show differences (selected) or keep the file on disk, labelled with what it discards
+- [x] L7 newer project format and L8 broken reqscope.yaml (with the excerpt and the line to fix) are Problems
+- [x] L9 after creating, Endpoints opens with an empty state whose one action is import and a ✓ message
+- [x] L10 a recovered save opens Endpoints with a ✓ message and no blocking screen
+- [x] Tests cover each path from launch, including the lock held by another running window
