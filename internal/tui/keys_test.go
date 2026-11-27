@@ -12,8 +12,6 @@ import (
 
 func TestKeyConfigRejectsSequencesAndConflicts(t *testing.T) {
 	for name, c := range map[string]tui.KeyConfig{
-		"leader conflict": {Leader: "s"},
-		"leader sequence": {Leader: "g g"},
 		"sequence":        {Bindings: map[string][]string{"help": {"g g"}}},
 		"global conflict": {Bindings: map[string][]string{"help": {"j"}}},
 		"screen conflict": {Bindings: map[string][]string{"send": {"a"}}},
@@ -41,8 +39,8 @@ func TestRemappedKeysDriveFooterHelpAndCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	wantScreen(t, m, "K keys")
-	rejectScreen(t, m, "? keys", "e env")
+	wantScreen(t, m, "K all keys")
+	rejectScreen(t, m, "? all keys", "e environment")
 	press(m, "K")
 	wantScreen(t, m, "Keys", "Show the keys for this screen")
 	press(m, "esc", "?")
@@ -58,21 +56,26 @@ func TestRemappedKeysDriveFooterHelpAndCommands(t *testing.T) {
 	wantScreen(t, m, "Send requests to", "staging")
 }
 
-func TestTabsAndQuit(t *testing.T) {
+func TestPlacesAndQuit(t *testing.T) {
 	root := t.TempDir()
 	if _, err := project.Init(root, "Demo", false); err != nil {
 		t.Fatal(err)
 	}
 	m := newModel(t, root, 120, 30)
-	wantScreen(t, m, "No API imported yet", "i import")
+	wantScreen(t, m, "No API imported yet", "1 Endpoints", "2 History", "3 Scenarios")
 	press(m, "2")
-	wantScreen(t, m, "No saved requests yet")
-	press(m, "5")
-	wantScreen(t, m, "3 environments", "local", "staging", "production")
-	press(m, "tab")
-	wantScreen(t, m, "No API imported yet")
-	press(m, "shift+tab", "shift+tab")
 	wantScreen(t, m, "No runs yet")
+	press(m, "3")
+	wantScreen(t, m, "No scenarios yet")
+	goTo(m, "environments")
+	wantScreen(t, m, "3 environments", "local", "staging", "production")
+	goTo(m, "saved requests")
+	wantScreen(t, m, "No saved requests yet")
+	press(m, "1")
+	wantScreen(t, m, "No API imported yet")
+	if cmd := send(m, "esc"); cmd != nil {
+		t.Fatal("esc on a place did something other than nothing")
+	}
 	if cmd := send(m, "q"); cmd == nil {
 		t.Fatal("quit on a clean workspace did not exit")
 	} else if _, ok := cmd().(tea.QuitMsg); !ok {
@@ -88,7 +91,7 @@ func TestLayoutFitsEveryTerminalSize(t *testing.T) {
 	m := newModel(t, root)
 	for _, size := range [][2]int{{160, 50}, {120, 32}, {80, 24}, {45, 16}, {25, 9}, {4, 3}, {1, 1}} {
 		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-		for _, keys := range [][]string{{}, {"?"}, {":"}, {"i"}, {"5", "enter"}, {"e"}} {
+		for _, keys := range [][]string{{}, {"?"}, {":"}, {"i"}, {"3", "enter"}, {"e"}} {
 			press(m, keys...)
 			view := m.View()
 			if !view.AltScreen {
@@ -131,36 +134,18 @@ func TestFirstRunCreatesAProject(t *testing.T) {
 	}
 }
 
-func TestLeaderMenuRunsGroupedCommands(t *testing.T) {
+func TestKeysFileWithALeaderLoadsAndSaysItIsUnused(t *testing.T) {
 	root := t.TempDir()
 	if _, err := project.Init(root, "Demo", false); err != nil {
 		t.Fatal(err)
 	}
-	m, err := tui.New(root, tui.KeyConfig{})
+	m, err := tui.New(root, tui.KeyConfig{Leader: ",", Bindings: map[string][]string{"quit": {"Q"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Update(tea.WindowSizeMsg{Width: 120, Height: 32})
-	wantScreen(t, m, "space menu")
-	press(m, "space")
-	wantScreen(t, m, "+request", "+environments", "esc close")
-	press(m, "g")
-	wantScreen(t, m, "space g", "saved requests")
-	press(m, "backspace")
-	wantScreen(t, m, "+request")
-	press(m, "g", "h")
-	rejectScreen(t, m, "esc close")
-	wantScreen(t, m, "History")
-	press(m, "space", "p", "v")
-	wantScreen(t, m, "Project files are valid")
-	press(m, "space", "Z")
-	wantScreen(t, m, "space Z does nothing")
-	press(m, "space", "esc")
-	rejectScreen(t, m, "+request")
-}
-
-func TestLeaderIsConfigurable(t *testing.T) {
-	if _, err := tui.Bindings(tui.KeyConfig{Leader: ","}); err != nil {
-		t.Fatal(err)
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 30})
+	wantScreen(t, m, "leader is no longer used")
+	if cmd := send(m, "Q"); cmd == nil {
+		t.Fatal("a rebound global key did not work")
 	}
 }

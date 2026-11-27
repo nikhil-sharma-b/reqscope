@@ -238,7 +238,7 @@ func TestSharedRequestNamesItsScenariosBeforeSaving(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newModel(t, root, 160, 50)
-	press(m, "2")
+	goTo(m, "saved requests")
 	wantScreen(t, m, "Used by", "Affected")
 	press(m, "enter", "enter", "ctrl+u")
 	typeText(m, "/changed")
@@ -262,7 +262,7 @@ func TestHistoryPinViewAndCompare(t *testing.T) {
 	a, _ := project.SendCase(context.Background(), root, "local", c.ID, nil, project.SendOptions{})
 	b, _ := project.SendCase(context.Background(), root, "staging", c.ID, nil, project.SendOptions{})
 	m := newModel(t, root, 160, 50)
-	press(m, "4")
+	press(m, "2")
 	wantScreen(t, m, "2 runs", "failed")
 	press(m, "p")
 	wantScreen(t, m, "Pinned", "◆")
@@ -307,7 +307,7 @@ func TestScenarioReportReopensFromHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newModel(t, root)
-	press(m, "4")
+	press(m, "2")
 	wantScreen(t, m, "scenario", "Workflow")
 	press(m, "enter")
 	wantScreen(t, m, "Passed", "one", "passed")

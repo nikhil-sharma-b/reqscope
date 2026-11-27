@@ -16,7 +16,7 @@ func TestEnvironmentEditSelectAndAllowCLI(t *testing.T) {
 	root := t.TempDir()
 	project.Init(root, "Demo", false)
 	m := newModel(t, root)
-	press(m, "5")
+	goTo(m, "environments")
 	moveTo(t, m, "staging")
 	press(m, "enter")
 	wantScreen(t, m, "Edit staging", "Base URLs", "Variables")
@@ -51,7 +51,7 @@ func TestEnvironmentEditSelectAndAllowCLI(t *testing.T) {
 func TestEnvironmentStaysVisibleAtNarrowWidths(t *testing.T) {
 	root := workspace(t, "https://staging.example.com/v1", "staging", false)
 	m := newModel(t, root)
-	for _, width := range []int{120, 80, 32} {
+	for _, width := range []int{120, 100, 80} {
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 24})
 		header := strings.SplitN(screen(m), "\n", 2)[0]
 		if !strings.Contains(header, "staging") {
@@ -64,8 +64,8 @@ func TestEnvironmentDeleteAsksFirst(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	root := t.TempDir()
 	project.Init(root, "Delete", false)
-	m := newModel(t, root, 60, 20)
-	press(m, "5")
+	m := newModel(t, root, 80, 24)
+	goTo(m, "environments")
 	moveTo(t, m, "staging")
 	press(m, "d")
 	wantScreen(t, m, "Delete staging?")
@@ -89,7 +89,7 @@ func TestLoweringProductionAsksFirst(t *testing.T) {
 	root := t.TempDir()
 	project.Init(root, "Lower", false)
 	m := newModel(t, root)
-	press(m, "5")
+	goTo(m, "environments")
 	moveTo(t, m, "production")
 	press(m, "enter")
 	wantScreen(t, m, "Production", "yes, ask before every send")
@@ -120,8 +120,8 @@ func TestImportedAPIsNeedABaseURL(t *testing.T) {
 	}
 	m := newModel(t, root)
 	press(m, "e", "j", "enter", "enter")
-	wantScreen(t, m, "No base URL for Petstore in staging", "Environments (5)")
-	press(m, "5")
+	wantScreen(t, m, "No base URL for Petstore in staging", "Environments (:)")
+	goTo(m, "environments")
 	moveTo(t, m, "staging")
 	wantScreen(t, m, "Petstore  not set")
 	press(m, "enter")
@@ -165,7 +165,7 @@ func TestMaskedCredentialsReplaceDeleteAndSessionFallback(t *testing.T) {
 					press(m, "y")
 				}
 			}
-			press(m, "5")
+			goTo(m, "environments")
 			moveTo(t, m, "staging")
 			press(m, "c")
 			wantScreen(t, m, "Credentials for staging", "No credentials yet")
@@ -232,7 +232,8 @@ func TestExternalChangesReloadCleanDraftsAndKeepEditedOnes(t *testing.T) {
 	root := workspace(t, "https://api.example.test", "staging", false)
 	c := saveCase(t, root, "Saved", project.RequestDraft{Module: "api", Method: "GET", URL: "/original", BodyType: "raw"})
 	m := newModel(t, root)
-	press(m, "2", "enter")
+	goTo(m, "saved requests")
+	press(m, "enter")
 	c.Request.URL = "/external"
 	external, err := project.SaveCase(root, c.Case, c.Revision, false)
 	if err != nil {

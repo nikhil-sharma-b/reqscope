@@ -263,40 +263,90 @@ func heading(title string, width int) string {
 	return t + " " + rule(width-ansi.StringWidth(title)-1)
 }
 
-// frame draws a rounded box of exactly width × height around lines, with a
-// title set into the top edge and an optional note at its right end. The
-// focused frame is drawn in the accent colour: that is where keys land.
-func frame(lines []string, title, note string, width, height int, focused bool) []string {
-	return framed(lines, title, note, "", width, height, focused)
+// pane is one rounded box on a screen. The focused pane has the accent
+// border and a bold accent title that names the other pane and the key that
+// moves there; the other pane has a line border and a muted title.
+type pane struct {
+	title string
+	// count follows the title, muted: how many rows the pane holds.
+	count string
+	// other is "tab › Preview": shown only while the pane is focused.
+	other   string
+	lines   []string
+	scroll  scrollInfo
+	focused bool
 }
 
-// framed is frame with a foot: a note set into the bottom edge, used for
-// the scroll position so it never takes a line that content could use.
-func framed(lines []string, title, note, foot string, width, height int, focused bool) []string {
-	if width < 6 || height < 3 {
-		return block(lines, width, height)
+// scrollInfo is where a scrolled pane is: its first visible line, how many
+// lines fit and how many there are.
+type scrollInfo struct{ offset, height, total int }
+
+// scrolls is true when there is more than fits.
+func (s scrollInfo) scrolls() bool { return s.height > 0 && s.total > s.height }
+
+// note is "first–last of total" for the pane's top edge.
+func (s scrollInfo) note() string {
+	if !s.scrolls() {
+		return ""
 	}
-	edge, name := borderStyle, quiet.Bold(true)
-	if focused {
+	last := min(s.total, s.offset+s.height)
+	return quiet.Render(strconv.Itoa(s.offset+1) + "–" + strconv.Itoa(last) + " of " + strconv.Itoa(s.total))
+}
+
+// track is row i of a scroll track n rows tall: the thumb where the visible
+// lines are, a thin line elsewhere.
+func (s scrollInfo) track(i, n int) string {
+	if !s.scrolls() || n <= 0 {
+		return " "
+	}
+	size := max(1, n*s.height/s.total)
+	start := min(n-size, s.offset*n/s.total)
+	if s.offset+s.height >= s.total {
+		start = n - size
+	}
+	if i >= start && i < start+size {
+		return quiet.Render("┃")
+	}
+	return ruleStyle.Render("│")
+}
+
+// drawPane draws p as exactly width × height: a title row set into the top
+// edge, the scroll range at its right end, and a one-cell track inside the
+// right edge when the content scrolls.
+func drawPane(p pane, width, height int) []string {
+	if width < 6 || height < 3 {
+		return block(p.lines, width, height)
+	}
+	edge, name := borderStyle, quiet
+	if p.focused {
 		edge, name = accent, accentBold
 	}
 	inner := width - 2
+	title := name.Render(clip(p.title, max(1, inner-4)))
+	if p.count != "" {
+		title += " " + quiet.Render(p.count)
+	}
+	if p.focused && p.other != "" {
+		title += "  " + faint.Render(p.other)
+	}
 	title = clip(title, max(1, inner-4))
-	top := edge.Render("╭─ ") + name.Render(title) + " "
+	top := edge.Render("╭─ ") + title + " "
 	used := 4 + ansi.StringWidth(title)
+	note := p.scroll.note()
 	if note != "" && used+ansi.StringWidth(note)+4 <= inner+1 {
 		fill := inner - used - ansi.StringWidth(note) - 2
 		top += edge.Render(strings.Repeat("─", fill)) + " " + note + " " + edge.Render("─╮")
 	} else {
 		top += edge.Render(strings.Repeat("─", max(0, inner-used+1)) + "╮")
 	}
-	body := block(lines, inner-2, height-2)
+	rows := height - 2
+	body := block(p.lines, inner-2, rows)
 	out := []string{top}
 	side := edge.Render("│")
-	for _, line := range body {
-		out = append(out, side+" "+line+" "+side)
+	for i, line := range body {
+		out = append(out, side+" "+line+p.scroll.track(i, rows)+side)
 	}
-	return append(out, edge.Render("╰")+edgeNote(foot, inner, edge)+edge.Render("╯"))
+	return append(out, edge.Render("╰"+strings.Repeat("─", inner)+"╯"))
 }
 
 // edgeNote is a horizontal edge width columns wide with note set near its

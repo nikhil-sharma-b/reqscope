@@ -1,5 +1,6 @@
- Petstore    1 Endpoints   2 Saved  3 Scenarios  4 History  5 Environments                                     ● staging
-╭─ Endpoints ─────────────────────────────────── 1/3 ─╮╭─ Details ───────────────────────────────────────────────── l ─╮
+ Petstore  1 Endpoints  2 History  3 Scenarios                       sends to ● staging https://staging.petstore.dev/v2
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+╭─ Endpoints 3  tab › Preview ────────────────────────╮╭─ Preview ─────────────────────────────────────────────────────╮
 │  3 endpoints                                        ││ GET  /pets                                                    │
 │ ▌GET     /pets          List all pets               ││ List all pets                                                 │
 │  POST    /pets          Add a pet to the store      ││                                                               │
@@ -27,6 +28,5 @@
 │                                                     ││                                                               │
 │                                                     ││                                                               │
 │                                                     ││                                                               │
-│                                                     ││                                                               │
 ╰─────────────────────────────────────────────────────╯╰───────────────────────────────────────────────────────────────╯
- enter open   / filter   i import   v contract   n new   m method   t group   s schemas   space menu   ? keys           
+ enter open request   / find   e environment   ? all keys                                                               

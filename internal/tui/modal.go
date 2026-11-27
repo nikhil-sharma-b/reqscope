@@ -632,7 +632,7 @@ func (m *Model) paletteModal() modal {
 	sort.SliceStable(defs, func(i, j int) bool { return rank(defs[i]) < rank(defs[j]) })
 	for _, d := range defs {
 		switch d.id {
-		case actPalette, actUp, actDown, actTop, actBottom, actPageUp, actPageDown, actNextTab, actPrevTab:
+		case actPalette, actUp, actDown, actTop, actBottom, actPageUp, actPageDown, actFocus:
 			continue
 		}
 		key := ""
@@ -668,7 +668,6 @@ func (m *Model) helpModal() modal {
 			rows = append(rows, "  "+accentBold.Render(pad(strings.Join(d.keys, " "), 16))+" "+d.desc)
 		}
 		if s == scopeGlobal {
-			rows = append(rows, "  "+accentBold.Render(pad(m.keys.leader, 16))+" Open the key menu: every command, grouped")
 			rows = append(rows, "  "+accentBold.Render(pad("esc", 16))+" Go back, close or cancel")
 			rows = append(rows, "  "+accentBold.Render(pad("ctrl+c", 16))+" Cancel what is running, or quit")
 		}

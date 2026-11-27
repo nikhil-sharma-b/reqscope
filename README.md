@@ -141,41 +141,36 @@ Execution precedence follows the specification: unsuccessful scenarios use 6 wit
 
 ## TUI
 
-The TUI has two screens. **Browse** lists what the project holds in five tabs,
-with a preview of the selection on wide terminals. **Request** edits one request
-beside the response it produced. Every action is a single key, and the bottom
-line always shows the keys that work on the current screen.
+The TUI is one shell. Once a project is open, the header names it and its
+three places (`1` Endpoints, `2` History, `3` Scenarios) and says where a
+request will go: the environment and its resolved base URL, with production
+filled in red and anything that blocks sending after the URL. The last row is
+the hint bar: at most four keys for what has focus, ending with `?`, and one
+message on the right. ok, info and warn messages clear after 4 seconds or on
+the next key; errors stay until the next key; a running job stays until it
+finishes or `Esc` cancels it. Saved requests and Environments are reached from
+the `:` menu.
 
-`Space` opens the key menu, LazyVim style: a popup lists what the next key
-does, grouped by topic (`space r` request, `space e` environments, `space g` go
-to, and so on). It reaches every command, including those with no single key.
-`Backspace` steps back a level and `Esc` closes it.
-
-Both screens are a left pane and a right pane: the list and its details on
-Browse, the request and its response on Request. The keys for them are the
-same on both:
-
-- `h`/`l` (or `←`/`→`) move between the panes; the focused frame is drawn in
-  the accent colour, and the other pane's frame shows the key that reaches it.
-- `j`/`k`, `Ctrl+d`/`Ctrl+u` and `g`/`G` move in, or scroll, the focused pane.
-- `z` shows the focused pane full screen; `h`/`l` still switch while zoomed.
-- `Esc` steps back one level at a time: out of the zoom, then from the right
-  pane to the left one, then off the screen.
-
-On narrow terminals one pane shows at a time, and its frame names the other.
+Each place is at most two panes with one focus: the list and its preview, or
+the request and its response. The focused pane has the accent border and its
+title names the other (`tab › Preview`); `Tab` switches. Below 120 columns
+one pane shows at a time and the header compacts, never dropping the
+environment. Below 80 × 24 a too-small screen stands in until the window grows
+again; nothing is lost, sent or cancelled by a resize.
 
 | Key | Anywhere |
 | --- | --- |
-| `1`–`5` or `Tab`/`Shift+Tab` | Endpoints, Saved, Scenarios, History, Environments, from either screen |
-| `h`/`l`, `z` | Move between the left and right pane, zoom the focused one |
-| `j`/`k` or arrows, `g`/`G`, `Ctrl+d`/`Ctrl+u` | Move, jump to top/bottom, page |
-| `Enter` | Open the selection |
-| `/` | Filter the list as you type; `Esc` clears it |
+| `j`/`k` or `↑`/`↓` | Move, or scroll the focused pane |
+| `Enter` | Do the highlighted thing: open, choose, edit a field |
+| `Esc` | Back out of the innermost thing: a send in flight, a field being edited, a find, an overlay, the second pane. It never quits |
+| `Tab` | Switch between the two panes |
+| `/` | Find in the focused list or response |
+| `1`–`3` | Endpoints, History, Scenarios |
 | `e` | Switch the environment requests go to |
+| `s` | Send, on the request screen |
 | `?` | Keys for the current screen |
 | `:` or `Ctrl+p` | Search every command, including ones without a key |
-| `Esc` | Go back, close or cancel |
-| `q` | Quit; asks first if saved requests have unsaved edits |
+| `q` | Quit; with unsaved edits it lists what would be lost, with Keep working selected |
 | `Ctrl+c` | Cancel what is running, or quit |
 
 | Tab | Keys |
@@ -243,8 +238,8 @@ Names are the actions listed by `?`, such as `send`, `save`, `filter`,
 action; it stays in the command search. A key may mean different things on
 screens that never appear together, but never two things on one screen. Unknown
 actions, key sequences, conflicts and the reserved `esc` and `ctrl+c` are
-rejected at startup. `leader: ","` changes the key that opens the key menu; it
-must be one key that nothing else uses.
+rejected at startup. A `leader` entry from older versions still loads; a
+message says it is no longer used.
 
 ## Development
 

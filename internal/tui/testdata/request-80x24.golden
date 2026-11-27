@@ -1,6 +1,7 @@
-  1 Endpoints   2 Saved  3 Scenarios  4 History  5 Environments        ● staging
+ Petstore  1 Endpoints  2  3          ● staging https://staging.petstore.dev/v2
+────────────────────────────────────────────────────────────────────────────────
  ‹ Endpoints  PUT /pets/{petId}                                                 
-╭─ Request ─────────────────────────────────────────────────────── Response l ─╮
+╭─ Request  tab › Response ────────────────────────────────────────────────────╮
 │ ▌PUT     /pets/{petId}                                                       │
 │   https://staging.petstore.dev/v2/pets/{petId}                               │
 │                                                                              │
@@ -19,6 +20,5 @@
 │                                                                              │
 │ Variables ────────────────────────────────────────────────────────────────── │
 │   + add                                                                      │
-│                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- s send   enter edit   b body   ctrl+s save   e env   space menu   ? keys       
+ s send   enter edit   e environment   ? all keys                               

@@ -27,45 +27,38 @@ func (m *Model) browseView(width, height int) []string {
 	if m.tab == endpointsTab && m.schemas {
 		title = "Schemas"
 	}
-	zoomed := m.zoom[browseScreen]
-	// One pane at a time when zoomed or narrow: whichever has the keys.
-	if width < 96 || zoomed {
-		note := ""
-		if m.listLen() > 0 {
-			note = m.paneNote(m.detailFocus, true)
+	hasPreview := m.listLen() > 0
+	list := func(w int, focused bool) []string {
+		lines := m.listView(w-4, height-2)
+		l := &m.lists[m.tab]
+		other := ""
+		if hasPreview {
+			other = m.otherPane("Preview")
 		}
-		if !m.detailFocus && m.listLen() > 0 {
-			note = m.position() + "  " + note
-		}
-		if zoomed {
-			note = quiet.Render("zoomed  ") + note
-		}
+		return drawPane(pane{title: title, count: strconv.Itoa(m.listCount()), other: other, lines: lines,
+			scroll: scrollInfo{l.offset, l.page, m.listLen()}, focused: focused}, w, height)
+	}
+	preview := func(w int, focused bool) []string {
+		body, scroll := m.detailLines(w-4, height-2)
+		return drawPane(pane{title: "Preview", other: m.otherPane(title), lines: body, scroll: scroll, focused: focused}, w, height)
+	}
+	// Below the split width one pane shows at a time: whichever has focus.
+	if width < splitWidth {
 		if m.detailFocus {
-			body, foot := m.detailLines(width-4, height-2)
-			return framed(body, "Details", note, foot, width, height, true)
+			return preview(width, true)
 		}
-		return frame(m.listView(width-4, height-2), title, note, width, height, true)
+		return list(width, true)
 	}
 	listWidth := max(44, width*46/100)
-	previewWidth := width - listWidth
-	listNote, detailNote := m.position(), ""
-	if m.detailFocus {
-		listNote = m.paneNote(true, false) + " " + listNote
-	} else if m.listLen() > 0 {
-		detailNote = m.paneNote(false, false)
-	}
-	list := frame(m.listView(listWidth-4, height-2), title, listNote, listWidth, height, !m.detailFocus)
-	body, foot := m.detailLines(previewWidth-4, height-2)
-	preview := framed(body, "Details", detailNote, foot, previewWidth, height, m.detailFocus)
-	return join(height, list, preview)
+	return join(height, list(listWidth, !m.detailFocus), preview(width-listWidth, m.detailFocus))
 }
 
 // detailLines is the preview scrolled to where the person left it, and the
-// scroll position for the frame.
-func (m *Model) detailLines(width, height int) ([]string, string) {
+// scroll position for the pane.
+func (m *Model) detailLines(width, height int) ([]string, scrollInfo) {
 	lines := m.previewLines(width)
 	m.detailScroll = max(0, min(m.detailScroll, len(lines)-height))
-	return lines[m.detailScroll:], scrollPos(m.detailScroll, height, len(lines))
+	return lines[m.detailScroll:], scrollInfo{m.detailScroll, height, len(lines)}
 }
 
 // previewLines describes the selection in full on wide screens.

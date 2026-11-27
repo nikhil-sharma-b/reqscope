@@ -111,7 +111,7 @@ func TestEndpointFilterMethodAndGrouping(t *testing.T) {
 	if _, err := project.ImportSpecification(root, file, false); err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(t, root, 60, 24)
+	m := newModel(t, root, 80, 24)
 	press(m, "/", "p", "t")
 	wantScreen(t, m, "/ pt", "/pets")
 	press(m, "enter", "j", "enter")

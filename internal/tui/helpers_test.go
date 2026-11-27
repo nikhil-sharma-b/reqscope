@@ -46,6 +46,13 @@ func press(m *tui.Model, keys ...string) {
 	}
 }
 
+// goTo reaches a screen without a key of its own through the command menu.
+func goTo(m *tui.Model, place string) {
+	press(m, ":")
+	typeText(m, "go to "+place)
+	press(m, "enter")
+}
+
 // typeText delivers text the way a terminal delivers a burst of characters.
 func typeText(m *tui.Model, text string) {
 	m.Update(tea.KeyPressMsg{Text: text})

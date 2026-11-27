@@ -262,16 +262,16 @@ func TestBusySpinnerTurns(t *testing.T) {
 	m := fixture(t, 3)
 	m.busy = &busy{label: "Sending"}
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	if !m.spinning.Load() {
+	if !m.ticking.Load() {
 		t.Fatal("a running job turns the spinner on")
 	}
 	first := ansi.Strip(m.View().Content)
-	m.Update(spinnerMsg{})
+	m.Update(tickMsg{})
 	if second := ansi.Strip(m.View().Content); first == second || !strings.Contains(second, spinnerFrames[1]) {
 		t.Fatal("each tick shows the next frame")
 	}
 	m.busy = nil
-	if m.Update(spinnerMsg{}); m.spinning.Load() {
+	if m.Update(tickMsg{}); m.ticking.Load() {
 		t.Fatal("the spinner stops with the job")
 	}
 }

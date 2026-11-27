@@ -5,6 +5,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -49,12 +50,25 @@ const (
 	flashWarn
 )
 
-// flash is the one-line answer to the last key press. It stays until the
-// next key, so it is never gone before it is read.
+// flash is the message on the right of the hint bar: the answer to the last
+// key press. Every message goes on the next key; ok, info and warn also go
+// once expires passes, while danger stays until it is read.
 type flash struct {
-	text string
-	kind flashKind
+	text    string
+	kind    flashKind
+	expires time.Time
 }
+
+// messageLife is how long ok, info and warn messages stay.
+const messageLife = 4 * time.Second
+
+// The reference size is 120 × 36. Below splitWidth each place shows one pane
+// at a time; below the minimum the too-small screen stands in for everything.
+const (
+	splitWidth = 120
+	minWidth   = 80
+	minHeight  = 24
+)
 
 // busy is a request or scenario in flight; Esc cancels it.
 type busy struct {
@@ -91,8 +105,6 @@ type Model struct {
 	req       *draft
 	scratchN  int
 	respFocus bool
-	// zoom shows the focused pane alone, kept per screen.
-	zoom [2]bool
 	// detailFocus puts keys on Browse's details pane, which then scrolls.
 	detailFocus  bool
 	detailScroll int
@@ -104,14 +116,13 @@ type Model struct {
 
 	modal modal
 	flash flash
-	// leader is the key menu while it is open.
-	leader     *leaderState
-	leaderRoot *leaderGroup
-	busy       *busy
-	// spinFrame is the busy spinner's frame; spinning tells the ticker
-	// goroutine a job is running.
+	busy  *busy
+	// now is the clock messages expire by; nil is the system clock.
+	now func() time.Time
+	// spinFrame is the busy spinner's frame; ticking tells the ticker
+	// goroutine a job is running or a message is waiting to expire.
 	spinFrame int
-	spinning  atomic.Bool
+	ticking   atomic.Bool
 
 	editorDone func(text string, err error) tea.Cmd
 
@@ -129,15 +140,21 @@ func NewWithCredentials(root string, c KeyConfig, credentials *project.Credentia
 	if err != nil {
 		return nil, err
 	}
-	m := &Model{root: root, credentials: credentials, keys: k, width: 80, height: 24, drafts: map[string]*draft{}, leaderRoot: leaderTree()}
+	m := &Model{root: root, credentials: credentials, keys: k, width: 80, height: 24, drafts: map[string]*draft{}}
 	if root == "" {
 		m.modal = initForm()
-		return m, nil
-	}
-	if err := m.open(); err != nil {
+	} else if err := m.open(); err != nil {
 		return nil, err
 	}
+	m.noteKeys()
 	return m, nil
+}
+
+// noteKeys says what keys.yaml asked for that no longer exists.
+func (m *Model) noteKeys() {
+	if len(m.keys.notes) > 0 {
+		m.warn(strings.Join(m.keys.notes, " · "))
+	}
 }
 
 // open loads a project for the first time. Failures here stop startup, as a
@@ -197,7 +214,9 @@ func Run(root, keys string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if warning != "" {
+	if warning != "" && m.flash.text != "" {
+		m.warn(m.flash.text + " · " + warning)
+	} else if warning != "" {
 		m.warn(warning)
 	}
 	p := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out))
@@ -209,25 +228,38 @@ func Run(root, keys string, in io.Reader, out io.Writer) error {
 // Init looks for outside changes straight away, then once a second.
 func (m *Model) Init() tea.Cmd { return m.poll(0) }
 
-// Update handles a message and keeps the spinner turning while a job runs.
+// Update handles a message, keeps the spinner turning while a job runs and
+// lets messages expire.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if _, ok := msg.(spinnerMsg); ok {
+	if _, ok := msg.(tickMsg); ok {
 		m.spinFrame++
+		if e := m.flash.expires; !e.IsZero() && !m.clock().Before(e) {
+			m.flash = flash{}
+		}
 	}
 	model, cmd := m.update(msg)
-	m.spinning.Store(m.busy != nil)
+	m.ticking.Store(m.busy != nil || !m.flash.expires.IsZero())
 	return model, cmd
 }
 
-// spinnerMsg advances the busy spinner by one frame.
-type spinnerMsg struct{}
+// clock is the time messages expire by.
+func (m *Model) clock() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
 
-// spin sends a frame every 100 ms while a job runs, and nothing otherwise,
-// so an idle screen is not redrawn. It never ends: the program owns it.
+// tickMsg advances the busy spinner by one frame and lets a message expire.
+type tickMsg struct{}
+
+// spin ticks every 100 ms while a job runs or a message waits to expire, and
+// not otherwise, so an idle screen is not redrawn. It never ends: the
+// program owns it.
 func (m *Model) spin(send func(tea.Msg)) {
 	for range time.Tick(100 * time.Millisecond) {
-		if m.spinning.Load() {
-			send(spinnerMsg{})
+		if m.ticking.Load() {
+			send(tickMsg{})
 		}
 	}
 }
@@ -261,13 +293,22 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) say(text string)  { m.flash = flash{m.credentials.Sanitize(text), flashInfo} }
-func (m *Model) ok(text string)   { m.flash = flash{m.credentials.Sanitize(text), flashOK} }
-func (m *Model) warn(text string) { m.flash = flash{m.credentials.Sanitize(text), flashWarn} }
+func (m *Model) say(text string)  { m.setFlash(text, flashInfo) }
+func (m *Model) ok(text string)   { m.setFlash(text, flashOK) }
+func (m *Model) warn(text string) { m.setFlash(text, flashWarn) }
 func (m *Model) fail(err error) {
 	if err != nil {
-		m.flash = flash{m.credentials.Sanitize(sentence(err.Error())), flashErr}
+		m.setFlash(sentence(err.Error()), flashErr)
 	}
+}
+
+// setFlash replaces the message; a newer one always wins.
+func (m *Model) setFlash(text string, kind flashKind) {
+	f := flash{text: m.credentials.Sanitize(text), kind: kind}
+	if kind != flashErr {
+		f.expires = m.clock().Add(messageLife)
+	}
+	m.flash = f
 }
 
 // sentence capitalises a backend message for display.
@@ -280,6 +321,11 @@ func sentence(s string) string {
 
 func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
+	// The too-small screen changes nothing, not even the message, so the
+	// screen comes back exactly as it was.
+	if m.tooSmall() && key != "ctrl+c" {
+		return m.tooSmallKey(msg)
+	}
 	m.flash = flash{}
 	if key == "ctrl+c" {
 		if m.busy != nil && m.busy.cancel != nil {
@@ -293,9 +339,6 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 	if m.credErr != nil {
 		return m.recoveryKey(msg)
 	}
-	if m.leader != nil {
-		return m.leaderKey(msg)
-	}
 	// A field being typed in takes Esc before a running request does.
 	if handled, cmd := m.inputKey(msg); handled {
 		return cmd
@@ -305,10 +348,6 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if key == "esc" {
 		return m.back()
-	}
-	if key == m.keys.leader {
-		m.openLeader()
-		return nil
 	}
 	id, ok := m.keys.resolve(contexts[m.context()], key)
 	if !ok {
@@ -340,8 +379,6 @@ func (m *Model) keyName(id action) string {
 
 func (m *Model) back() tea.Cmd {
 	switch {
-	case m.zoom[m.screen]:
-		m.zoom[m.screen] = false
 	case m.rightFocused():
 		m.focusPane(false)
 	case m.screen == requestScreen:
@@ -355,9 +392,9 @@ func (m *Model) back() tea.Cmd {
 	return nil
 }
 
-// Both screens are a left pane and a right pane: the list and its details,
-// the request and its response. h and l move between them, z zooms the one
-// with the keys, and Esc steps back out in the same order everywhere.
+// Both screens are a left pane and a right pane: the list and its preview,
+// the request and its response. Tab moves between them, and Esc steps back
+// out in the same order everywhere.
 func (m *Model) rightFocused() bool {
 	if m.screen == requestScreen {
 		return m.respFocus
@@ -373,18 +410,10 @@ func (m *Model) focusPane(right bool) {
 	m.detailFocus = right && m.listLen() > 0
 }
 
-// paneNote is the top-edge note that names the other pane and its key: just
-// the key beside a split, or the pane's name too when it is out of sight.
-func (m *Model) paneNote(right, alone bool) string {
-	id, name := actPaneLeft, [2]string{"List", "Request"}[m.screen]
-	if !right {
-		id, name = actPaneRight, [2]string{"Details", "Response"}[m.screen]
-	}
-	key := keyStyle.Render(m.keyName(id))
-	if !alone {
-		return key
-	}
-	return quiet.Render(name+" ") + key
+// otherPane is what the focused pane's title says about the other one: the
+// key that moves there and its name.
+func (m *Model) otherPane(name string) string {
+	return m.keyName(actFocus) + " › " + name
 }
 
 func (m *Model) paste(text string) {
@@ -411,18 +440,12 @@ func (m *Model) do(id action) tea.Cmd {
 		m.modal = m.envPicker()
 	case actTab1, actTab2, actTab3, actTab4, actTab5:
 		m.switchTab(map[action]tabID{actTab1: endpointsTab, actTab2: savedTab, actTab3: scenariosTab, actTab4: historyTab, actTab5: envTab}[id])
-	case actNextTab:
-		m.switchTab((m.tab + 1) % tabCount)
-	case actPrevTab:
-		m.switchTab((m.tab + tabCount - 1) % tabCount)
+	case actFocus:
+		m.focusPane(!m.rightFocused())
 	case actUp, actDown, actTop, actBottom, actPageDown, actPageUp:
 		m.navigate(id)
 	case actFilter:
 		m.lists[m.tab].startFilter()
-	case actZoom:
-		m.zoom[m.screen] = !m.zoom[m.screen]
-	case actPaneLeft, actPaneRight:
-		m.focusPane(id == actPaneRight)
 	case actOpen:
 		return m.openSelection()
 	case actRenameProject:
@@ -519,26 +542,66 @@ func (m *Model) quit() tea.Cmd {
 	var dirty []string
 	for _, d := range m.drafts {
 		if d.dirty() {
-			dirty = append(dirty, d.title())
+			dirty = append(dirty, d.title()+quiet.Render(" · edited"))
 		}
 	}
 	if len(dirty) == 0 {
 		return tea.Quit
 	}
 	sort.Strings(dirty)
-	lines := []string{"These saved requests have edits that are not saved:", ""}
+	lines := []string{infoStyle.Render("Not saved yet:")}
 	for _, name := range dirty {
 		lines = append(lines, "  "+name)
 	}
-	m.modal = &confirmModal{title: "Quit without saving?", lines: lines, yes: "quit anyway", danger: true,
-		onYes: func(*Model) tea.Cmd { return tea.Quit }}
+	lines = append(lines, quiet.Render("Runs and saved requests on disk are kept."))
+	n := len(dirty)
+	m.modal = (&choiceModal{title: "Quit Reqscope?", quit: true, lines: lines, options: []choiceOption{
+		{label: "Keep working"},
+		{label: "Quit without saving", consequence: fmt.Sprintf("loses %d unsaved item%s", n, plural(n, "", "s")), destructive: true,
+			run: func(*Model) tea.Cmd { return tea.Quit }},
+	}}).open()
 	return nil
+}
+
+// tooSmall is true below the smallest size the screens are drawn for.
+func (m *Model) tooSmall() bool { return m.width < minWidth || m.height < minHeight }
+
+// tooSmallKey takes keys while the window is too small: only quitting, and
+// the quit question it may raise. Nothing else changes, so the screen comes
+// back exactly as it was.
+func (m *Model) tooSmallKey(msg tea.KeyPressMsg) tea.Cmd {
+	if c, ok := m.modal.(*choiceModal); ok && c.quitting() {
+		return c.update(m, msg)
+	}
+	if id, ok := m.keys.resolve([]scope{scopeGlobal}, msg.String()); ok && id == actQuit {
+		return m.quit()
+	}
+	return nil
+}
+
+// tooSmallView replaces every screen while the window is under the minimum.
+func (m *Model) tooSmallView(width, height int) []string {
+	lines := make([]string, max(0, (height-6)/3))
+	lines = append(lines,
+		" "+bold.Render("Terminal too small"),
+		" "+quiet.Render(fmt.Sprintf("%d × %d now · needs at least %d × %d", m.width, m.height, minWidth, minHeight)),
+		"",
+		" Make the window larger to continue.",
+		" Nothing is lost; the screen returns as it was.",
+	)
+	for i := range lines {
+		lines[i] = clip(lines[i], width)
+	}
+	out := block(lines, width, max(0, height-1))
+	return append(out, pad(" "+m.hint(m.keyName(actQuit), "quit", hintPrimary), width))
 }
 
 func (m *Model) View() tea.View {
 	width, height := max(1, m.width), max(1, m.height)
 	var lines []string
 	switch {
+	case m.tooSmall():
+		lines = m.tooSmallView(width, height)
 	case m.credErr != nil && m.root != "":
 		lines = m.recoveryView(width, height)
 	case m.root == "":
@@ -546,7 +609,7 @@ func (m *Model) View() tea.View {
 	default:
 		lines = m.workspaceView(width, height)
 	}
-	if m.modal != nil {
+	if c, ok := m.modal.(*choiceModal); m.modal != nil && (!m.tooSmall() || ok && c.quitting()) {
 		lines = m.overlay(lines, width, height)
 	}
 	content := toASCII(m.credentials.Sanitize(strings.Join(lines, "\n")))
@@ -561,177 +624,328 @@ func (m *Model) View() tea.View {
 	return v
 }
 
+// workspaceView is the shell: the header on rows 1–2, the place's panes,
+// and the hint bar on the last row.
 func (m *Model) workspaceView(width, height int) []string {
-	if width < 24 || height < 5 {
-		return block([]string{clip("Enlarge the window", width)}, width, height)
-	}
-	footer := m.footer(width)
-	bodyHeight := height - 1 - len(footer)
+	bodyHeight := height - 3
 	var body []string
 	if m.screen == requestScreen && m.req != nil {
 		body = m.requestView(width, bodyHeight)
 	} else {
 		body = m.browseView(width, bodyHeight)
 	}
-	lines := []string{m.header(width)}
+	lines := m.header(width)
 	lines = append(lines, block(body, width, bodyHeight)...)
-	lines = append(lines, footer...)
-	if m.leader != nil {
-		box := m.whichKey(width-4, bodyHeight-2)
-		if len(box) > 0 {
-			// Inside the panes' bottom-right corner, clear of their frames.
-			x := max(0, width-ansi.StringWidth(box[0])-2)
-			lines = float(lines, box, x, max(1, bodyHeight-len(box)), width)
-		}
-	}
-	return lines
+	return append(lines, m.hintBar(width))
 }
 
-// header names the project, the tabs with the key that reaches each, and the
-// environment requests will go to. Production is the loudest thing here.
-func (m *Model) header(width int) string {
-	long, short := m.envBadge(false), m.envBadge(true)
+// places are the three a project is organised into, in key order. Saved
+// requests and environments are reached from the command menu.
+var places = []tabID{endpointsTab, historyTab, scenariosTab}
+
+// header names the project and the places, and says where a request will go:
+// the environment and its resolved base URL, then what blocks sending, if
+// anything. Production is the loudest thing here. As the window narrows,
+// "sends to" goes first, then the places shrink to their numbers, then the
+// URL is cut in the middle; the environment is never dropped.
+func (m *Model) header(width int) []string {
+	e, hasEnv := m.envByID(m.data.activeEnv)
+	production := hasEnv && e.Classification == "production"
+	edge := ruleStyle
+	if production {
+		edge = badStyle
+	}
+	rule := edge.Render(strings.Repeat("─", width))
+
 	name := bold.Render(m.data.snapshot.Manifest.Name)
-	tabs := func(compact bool) string {
+	placeList := func(compact bool) string {
 		var parts []string
-		for i := range tabCount {
-			number := quiet.Render(strconv.Itoa(int(i) + 1))
+		for i, t := range places {
+			n := strconv.Itoa(i + 1)
 			switch {
-			case i == m.tab:
-				parts = append(parts, tabPill.Render(strconv.Itoa(int(i)+1)+" "+tabNames[i]))
+			case t == m.tab:
+				parts = append(parts, quiet.Render(n)+" "+accentBold.Render(tabNames[t]))
 			case compact:
-				parts = append(parts, number)
+				parts = append(parts, quiet.Render(n))
 			default:
-				parts = append(parts, number+" "+quiet.Render(tabNames[i]))
+				parts = append(parts, quiet.Render(n+" "+tabNames[t]))
 			}
 		}
 		return strings.Join(parts, "  ")
 	}
-	full, compact := tabs(false), tabs(true)
-	// Full tab names matter more than the project name, which is also in
-	// the window title; the environment is never dropped.
-	for _, c := range [][2]string{{name + "   " + full, long}, {name + "   " + full, short}, {full, long}, {full, short}, {name + "   " + compact, long}, {compact, long}, {compact, short}} {
-		if ansi.StringWidth(c[0])+ansi.StringWidth(c[1])+3 <= width {
-			gap := width - ansi.StringWidth(c[0]) - ansi.StringWidth(c[1]) - 1
-			return " " + c[0] + strings.Repeat(" ", gap) + c[1]
+	full, compact := placeList(false), placeList(true)
+
+	var chip, url, problem string
+	urlStyle := bold
+	switch {
+	case !hasEnv:
+		chip = warnStyle.Render("no environment yet")
+	case production:
+		chip, urlStyle = prod.Render("▲ PRODUCTION"), badStyle
+	default:
+		chip = okStyle.Render("●") + " " + bold.Render(e.Name)
+	}
+	if hasEnv {
+		url, problem = m.baseURL(e)
+	}
+	right := func(sendsTo bool, u string) string {
+		s := chip
+		if sendsTo && hasEnv {
+			s = quiet.Render("sends to") + " " + s
+		}
+		if u != "" {
+			s += " " + urlStyle.Render(u)
+		}
+		if problem != "" {
+			s += " " + warnStyle.Render("▲ "+problem)
+		}
+		return s
+	}
+	line := func(left, right string) string {
+		gap := width - 2 - ansi.StringWidth(left) - ansi.StringWidth(right)
+		return " " + left + strings.Repeat(" ", max(1, gap)) + right
+	}
+	fits := func(left, right string) bool {
+		return ansi.StringWidth(left)+ansi.StringWidth(right)+3 <= width
+	}
+	for _, c := range [][2]string{
+		{name + "  " + full, right(true, url)},
+		{name + "  " + full, right(false, url)},
+		{name + "  " + compact, right(false, url)},
+	} {
+		if fits(c[0], c[1]) {
+			return []string{line(c[0], c[1]), rule}
 		}
 	}
-	room := width - ansi.StringWidth(short) - 2
-	if room < 8 {
-		return pad(" "+short, width)
-	}
-	return " " + pad(compact, room) + " " + short
-}
-
-func (m *Model) envBadge(short bool) string {
-	e, ok := m.envByID(m.data.activeEnv)
-	if !ok {
-		if short || m.keys.key(actEnvironment) == "" {
-			return warnStyle.Render("no environment")
+	// The URL is cut in the middle, keeping its host and its last part.
+	for _, left := range []string{name + "  " + compact, compact} {
+		room := width - 4 - ansi.StringWidth(left) - ansi.StringWidth(right(false, ""))
+		if url != "" && room >= 12 {
+			r := right(false, middle(url, room))
+			return []string{line(left, r), rule}
 		}
-		return warnStyle.Render("no environment") + quiet.Render(" ("+m.keys.key(actEnvironment)+")")
+		if url == "" && fits(left, right(false, "")) {
+			return []string{line(left, right(false, "")), rule}
+		}
 	}
-	if e.Classification == "production" {
-		return prod.Render("▲ PRODUCTION") + " " + e.Name
+	r := right(false, "")
+	if fits(compact, r) {
+		return []string{line(compact, r), rule}
 	}
-	return okStyle.Render("●") + " " + e.Name
+	return []string{" " + clip(r, max(0, width-1)), rule}
 }
 
-// footer is the flash message, the running job, or the keys that work here.
-func (m *Model) footer(width int) []string {
+// middle cuts text to width columns from its middle.
+func middle(text string, width int) string {
+	if ansi.StringWidth(text) <= width {
+		return text
+	}
+	r := []rune(text)
+	tail := (width - 1) / 3
+	head := width - 1 - tail
+	if head < 1 || len(r) < head+tail {
+		return clip(text, width)
+	}
+	return string(r[:head]) + ellipsis() + string(r[len(r)-tail:])
+}
+
+// baseURL is where requests to the API in front of the person go in env,
+// with variables resolved, and what stops a request getting there.
+func (m *Model) baseURL(e project.Resource) (url, problem string) {
+	module := m.headerModule(e)
+	if module == "" {
+		return "", ""
+	}
+	if m.data.reviewEnv == e.ID {
+		url = m.data.review.BaseURLs[module]
+		if m.data.reviewErr != nil {
+			problem = strings.ToLower(clip(m.data.reviewErr.Error(), 40))
+		}
+	}
+	if url == "" {
+		url = m.expandVars(e, e.BaseURLs[module])
+	}
+	if url == "" {
+		return "", "no base URL"
+	}
+	return url, problem
+}
+
+// headerModule picks the API the header speaks for: the open request's, the
+// selected endpoint's, or the first with a base URL in env.
+func (m *Model) headerModule(e project.Resource) string {
+	if m.screen == requestScreen && m.req != nil && m.req.request.Module != "" {
+		return m.req.request.Module
+	}
+	if m.tab == endpointsTab && !m.schemas {
+		if ep, ok := m.selectedEndpoint(); ok {
+			return ep.ModuleID
+		}
+	}
+	for _, id := range m.data.moduleList {
+		if e.BaseURLs[id] != "" {
+			return id
+		}
+	}
+	if keys := sortedKeys(e.BaseURLs); len(keys) > 0 {
+		return keys[0]
+	}
+	if len(m.data.moduleList) > 0 {
+		return m.data.moduleList[0]
+	}
+	return ""
+}
+
+// expandVars fills {{variables}} from the project and env, leaving secrets
+// and unknown names as they are.
+func (m *Model) expandVars(e project.Resource, s string) string {
+	return templateParam.ReplaceAllStringFunc(s, func(t string) string {
+		if !strings.HasPrefix(t, "{{") {
+			return t
+		}
+		name := strings.TrimSpace(t[2 : len(t)-2])
+		if strings.HasPrefix(name, "secret:") {
+			return t
+		}
+		if v, ok := e.Variables[name]; ok {
+			return v
+		}
+		if v, ok := m.data.snapshot.Manifest.Variables[name]; ok {
+			return v
+		}
+		return t
+	})
+}
+
+// hintTone is how loudly a hint's key is drawn.
+type hintTone int
+
+const (
+	hintPlain hintTone = iota
+	hintPrimary
+	hintDanger
+)
+
+// hint is one key and what it does in the hint bar: the primary action's key
+// in the accent colour, a destructive or production one in danger.
+func (m *Model) hint(key, label string, tone hintTone) string {
+	k := bold.Render(key)
+	switch tone {
+	case hintPrimary:
+		k = keyStyle.Render(key)
+	case hintDanger:
+		k = badStyle.Bold(true).Render(key)
+	}
+	return k + " " + faint.Render(label)
+}
+
+// hintBar is the last row: at most four hints for what has focus, with ? to
+// close them, and one message on the right. A message wins over hints, which
+// drop from the right; ? never drops.
+func (m *Model) hintBar(width int) string {
+	hints := m.footerHints()
+	var help []string
+	if k := m.keys.key(actHelp); k != "" {
+		help = []string{m.hint(k, "all keys", hintPlain)}
+	}
+	msg := m.message()
+	compose := func(left, msg string) string {
+		if msg == "" {
+			return pad(" "+left, width)
+		}
+		gap := width - 2 - ansi.StringWidth(left) - ansi.StringWidth(msg)
+		return " " + left + strings.Repeat(" ", max(1, gap)) + msg + " "
+	}
+	for n := len(hints); n >= 0; n-- {
+		left := strings.Join(append(hints[:n:n], help...), "   ")
+		need := ansi.StringWidth(left) + 2
+		if msg != "" {
+			need += ansi.StringWidth(msg) + 3
+		}
+		if need <= width {
+			return compose(left, msg)
+		}
+	}
+	left := strings.Join(help, "")
+	if room := width - ansi.StringWidth(left) - 5; msg != "" && room >= 12 {
+		return compose(left, clip(msg, room))
+	}
+	if msg != "" {
+		return pad(" "+clip(msg, width-2), width)
+	}
+	return pad(" "+left, width)
+}
+
+// message is the last answer, or the job in flight when nothing newer has
+// been said.
+func (m *Model) message() string {
 	if m.flash.text != "" {
-		style, mark := quiet, ""
+		text := strings.Join(strings.Fields(m.flash.text), " ")
 		switch m.flash.kind {
 		case flashOK:
-			style, mark = okStyle, "✓ "
+			return okStyle.Render("✓ " + text)
 		case flashErr:
-			style, mark = badStyle, "✕ "
+			return badStyle.Render("✕ " + text)
 		case flashWarn:
-			style, mark = warnStyle, "▲ "
+			return warnStyle.Render("▲ " + text)
 		}
-		wrapped := strings.Split(ansi.Wrap(mark+m.flash.text, max(1, width-2), " /"), "\n")
-		if len(wrapped) > 3 {
-			wrapped = append(wrapped[:2], clip(strings.Join(wrapped[2:], " "), width-2))
-		}
-		for i := range wrapped {
-			wrapped[i] = " " + style.Render(wrapped[i])
-		}
-		return wrapped
-	}
-	if m.leader != nil {
-		return []string{pad(" "+keyStyle.Render(strings.Join(m.leader.path, " "))+quiet.Render(" …")+"   "+hint("esc", "close")+"   "+hint("backspace", "up"), width)}
+		return infoStyle.Render("ℹ " + text)
 	}
 	if m.busy != nil {
-		return []string{pad(" "+accent.Render(spinnerFrames[m.spinFrame%len(spinnerFrames)]+" ")+m.busy.label+"   "+hint("esc", "cancel"), width)}
-	}
-	right := ""
-	hints := m.footerHints()
-	if len(hints) == 0 {
-		return []string{pad(" ", width-ansi.StringWidth(right)-1) + right + " "}
-	}
-	// Hints are in priority order; the first that does not fit ends the
-	// line, and the keys hint always closes it.
-	last := hints[len(hints)-1]
-	room := width - ansi.StringWidth(right) - ansi.StringWidth(last) - 8
-	line := ""
-	for _, h := range hints[:len(hints)-1] {
-		next := h
-		if line != "" {
-			next = line + "   " + h
+		s := accent.Render(spinnerFrames[m.spinFrame%len(spinnerFrames)]) + " " + m.busy.label
+		if m.busy.cancel != nil {
+			s += quiet.Render(" esc to cancel")
 		}
-		if ansi.StringWidth(next) > room {
-			break
-		}
-		line = next
+		return s
 	}
-	if line != "" {
-		line += "   "
-	}
-	line += last
-	gap := width - ansi.StringWidth(line) - ansi.StringWidth(right) - 2
-	if gap < 1 {
-		return []string{pad(" "+line, width)}
-	}
-	return []string{" " + line + strings.Repeat(" ", gap) + right + " "}
+	return ""
 }
 
+// footerHints are the hints for what has focus, at most three before ?, the
+// primary action first.
 func (m *Model) footerHints() []string {
 	chain := contexts[m.context()]
 	type item struct {
 		order int
+		id    action
 		text  string
 	}
 	var items []item
 	seen := map[action]bool{}
+	production := false
+	if e, ok := m.envByID(m.data.activeEnv); ok && e.Classification == "production" {
+		production = true
+	}
 	for _, s := range chain {
 		for _, d := range m.keys.defs {
 			if d.footer == 0 || seen[d.id] || len(d.keys) == 0 || !slicesContains(d.scopes, s) {
 				continue
 			}
 			seen[d.id] = true
-			label := d.label
-			if d.id == actOpen {
-				label = [tabCount]string{"open", "open", "edit", "view", "edit"}[m.tab]
-			}
-
-			if !m.hintApplies(d.id) {
+			if d.id == actHelp || d.id == actPalette || !m.hintApplies(d.id) {
 				continue
 			}
-			text := hint(d.keys[0], label)
-			if d.id == actHelp {
-				// The key menu and the key list close the line together.
-				text = hint(m.keys.leader, "menu") + "   " + text
+			label := d.label
+			if d.id == actOpen {
+				label = [tabCount]string{"open request", "open", "edit", "open run", "edit"}[m.tab]
 			}
-			items = append(items, item{d.footer, text})
+			items = append(items, item{d.footer, d.id, label})
 		}
 	}
-	if m.screen == requestScreen {
-		items = append(items, item{95, hint("esc", "back")})
-	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].order < items[j].order })
+	if len(items) > 3 {
+		items = items[:3]
+	}
 	out := make([]string, len(items))
 	for i, it := range items {
-		out[i] = it.text
+		tone := hintPlain
+		switch {
+		case production && (it.id == actSend || it.id == actRunCase || it.id == actRunScenario):
+			tone = hintDanger
+		case i == 0:
+			tone = hintPrimary
+		}
+		out[i] = m.hint(m.keys.key(it.id), it.text, tone)
 	}
 	return out
 }
@@ -763,17 +977,6 @@ func (m *Model) hintApplies(id action) bool {
 		return m.req != nil && m.req.request.BodyType != "form" && m.req.request.BodyType != "multipart"
 	}
 	return true
-}
-
-func (m *Model) position() string {
-	if m.screen != browseScreen {
-		return ""
-	}
-	n := m.listLen()
-	if n == 0 {
-		return ""
-	}
-	return quiet.Render(strconv.Itoa(m.lists[m.tab].cursorItem(m)+1) + "/" + strconv.Itoa(m.listCount()))
 }
 
 // overlay dims the screen and floats the modal in its centre.

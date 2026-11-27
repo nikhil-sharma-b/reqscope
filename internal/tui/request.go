@@ -369,28 +369,21 @@ func (m *Model) requestView(width, height int) []string {
 	}
 	lines := []string{" " + clip(crumb, width-2)}
 	height--
-	zoomed := m.zoom[requestScreen]
-	if width >= 100 && !zoomed {
-		left := width * 52 / 100
-		right := width - left
-		reqNote, respNote := "", m.paneNote(false, false)
-		if m.respFocus {
-			reqNote, respNote = m.paneNote(true, false), ""
-		}
-		form := frame(m.formLines(d, left-4, height-2, !m.respFocus), "Request", reqNote, left, height, !m.respFocus)
-		body, foot := m.responseLines(d, right-4, height-2, m.respFocus)
-		resp := framed(body, "Response", respNote, foot, right, height, m.respFocus)
-		return append(lines, join(height, form, resp)...)
+	form := func(w int, focused bool) []string {
+		return drawPane(pane{title: "Request", other: m.otherPane("Response"), lines: m.formLines(d, w-4, height-2, focused), focused: focused}, w, height)
 	}
-	note := m.paneNote(m.respFocus, true)
-	if zoomed {
-		note = quiet.Render("zoomed  ") + note
+	response := func(w int, focused bool) []string {
+		body, scroll := m.responseLines(d, w-4, height-2, focused)
+		return drawPane(pane{title: "Response", other: m.otherPane("Request"), lines: body, scroll: scroll, focused: focused}, w, height)
+	}
+	if width >= splitWidth {
+		left := width * 52 / 100
+		return append(lines, join(height, form(left, !m.respFocus), response(width-left, m.respFocus))...)
 	}
 	if m.respFocus {
-		body, foot := m.responseLines(d, width-4, height-2, true)
-		return append(lines, framed(body, "Response", note, foot, width, height, true)...)
+		return append(lines, response(width, true)...)
 	}
-	return append(lines, frame(m.formLines(d, width-4, height-2, true), "Request", note, width, height, true)...)
+	return append(lines, form(width, true)...)
 }
 
 func (m *Model) formLines(d *draft, width, height int, focused bool) []string {
@@ -587,13 +580,13 @@ func bodyLines(ex project.Exchange) []string {
 
 // responseLines is the response as it fits the pane, and the body's scroll
 // position for the frame.
-func (m *Model) responseLines(d *draft, width, height int, focused bool) ([]string, string) {
+func (m *Model) responseLines(d *draft, width, height int, focused bool) ([]string, scrollInfo) {
 	ex := d.exchange
 	if ex == nil {
 		if m.busy != nil {
-			return []string{"", quiet.Render("Waiting for the response…")}, ""
+			return []string{"", quiet.Render("Waiting for the response…")}, scrollInfo{}
 		}
-		return []string{"", quiet.Render("Nothing sent yet."), "", hint(m.keyName(actSend), "send this request")}, ""
+		return []string{"", quiet.Render("Nothing sent yet."), "", hint(m.keyName(actSend), "send this request")}, scrollInfo{}
 	}
 	var head []string
 	if ex.Status != 0 {
@@ -667,7 +660,7 @@ func (m *Model) responseLines(d *draft, width, height int, focused bool) ([]stri
 	for i := d.scroll; i < len(body) && len(lines) < height; i++ {
 		lines = append(lines, clip(jsonLine(body[i]), width))
 	}
-	return lines, scrollPos(d.scroll, room, len(body))
+	return lines, scrollInfo{d.scroll, room, len(body)}
 }
 
 // inputKey feeds keys to whichever text field is open on the screen.
@@ -1227,7 +1220,7 @@ func (m *Model) finishSend(msg exchangeMsg) tea.Cmd {
 	d := m.drafts[msg.key]
 	if d != nil && (msg.result.RunID != "" || msg.result.Status != 0) {
 		d.setExchange(msg.result)
-		if m.width < 100 && m.req == d {
+		if m.width < splitWidth && m.req == d {
 			m.respFocus = true
 		}
 	}
