@@ -1,7 +1,6 @@
 package tui_test
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -62,7 +61,7 @@ func TestPlacesAndQuit(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newModel(t, root, 120, 30)
-	wantScreen(t, m, "No API imported yet", "1 Endpoints", "2 History", "3 Scenarios")
+	wantScreen(t, m, "No endpoints yet", "1 Endpoints", "2 History", "3 Scenarios")
 	press(m, "2")
 	wantScreen(t, m, "No runs yet")
 	press(m, "3")
@@ -72,7 +71,7 @@ func TestPlacesAndQuit(t *testing.T) {
 	goTo(m, "saved requests")
 	wantScreen(t, m, "No saved requests yet")
 	press(m, "1")
-	wantScreen(t, m, "No API imported yet")
+	wantScreen(t, m, "No endpoints yet")
 	if cmd := send(m, "esc"); cmd != nil {
 		t.Fatal("esc on a place did something other than nothing")
 	}
@@ -108,29 +107,6 @@ func TestLayoutFitsEveryTerminalSize(t *testing.T) {
 			}
 			press(m, "esc", "esc", "1")
 		}
-	}
-}
-
-func TestFirstRunCreatesAProject(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "new-api")
-	m, err := tui.New("", tui.KeyConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-	wantScreen(t, m, "Create a Reqscope project", "Folder", "Name")
-	press(m, "ctrl+u")
-	typeText(m, dir)
-	press(m, "tab", "ctrl+u")
-	typeText(m, "Orders API")
-	press(m, "enter")
-	wantScreen(t, m, "Project created", "Orders API", "No API imported yet")
-	if s, err := project.Load(dir); err != nil || s.Manifest.Name != "Orders API" {
-		t.Fatalf("%+v %v", s, err)
-	}
-	fresh, _ := tui.New("", tui.KeyConfig{})
-	if cmd := send(fresh, "esc"); cmd == nil {
-		t.Fatal("esc on the first-run form did not quit")
 	}
 }
 

@@ -359,11 +359,23 @@ func (m *Model) endpointSource() source {
 	}
 	switch {
 	case len(m.data.specs) == 0:
-		src.empty = []string{"No API imported yet.", "", hint(m.keyName(actImport), "import an OpenAPI file or a Swagger URL")}
+		src.empty = m.noEndpoints()
 	default:
 		src.empty = m.noMatch()
 	}
 	return src
+}
+
+// noEndpoints is Endpoints before any spec is imported: one action, import,
+// which enter picks.
+func (m *Model) noEndpoints() []string {
+	lines := []string{bold.Render("No endpoints yet"), "",
+		accent.Render("› ") + bold.Render("Import an API spec"),
+		"  " + quiet.Render("Swagger UI link, OpenAPI URL or file")}
+	if m.data.activeEnv == "" {
+		lines = append(lines, "", quiet.Render("Nothing is sent anywhere until you"), quiet.Render("choose an environment."))
+	}
+	return lines
 }
 
 func (m *Model) noMatch() []string {

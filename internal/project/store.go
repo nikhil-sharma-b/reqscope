@@ -62,37 +62,55 @@ func safePath(root, relative string) error {
 	}
 	return nil
 }
+
+// locked runs fn under the project lock, after finishing any save cut short.
 func locked(root string, fn func() error) error {
-	info, err := os.Stat(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return Fail("not_found", "project directory %s does not exist; initialize it or choose an existing --project", root)
-	}
+	unlock, _, err := lock(root)
 	if err != nil {
 		return err
 	}
+	defer unlock()
+	return fn()
+}
+
+// lock takes the project lock and finishes any save cut short, saying how
+// many files that restored.
+func lock(root string) (unlock func(), restored int, err error) {
+	info, err := os.Stat(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, 0, Fail("not_found", "project directory %s does not exist; initialize it or choose an existing --project", root)
+	}
+	if err != nil {
+		return nil, 0, err
+	}
 	if !info.IsDir() {
-		return Fail("invalid_input", "--project must select a directory or reqscope.yaml")
+		return nil, 0, Fail("invalid_input", "--project must select a directory or reqscope.yaml")
 	}
 
 	if err := safePath(root, ".reqscope.lock"); err != nil {
-		return err
+		return nil, 0, err
 	}
 	if err := safePath(root, journalName); err != nil {
-		return err
+		return nil, 0, err
 	}
 	f, err := os.OpenFile(filepath.Join(root, ".reqscope.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
-	defer f.Close()
 	if err = unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
-		return err
+		f.Close()
+		return nil, 0, err
 	}
-	defer unix.Flock(int(f.Fd()), unix.LOCK_UN)
-	if err = recoverTransaction(root); err != nil {
-		return err
+	unlock = func() {
+		unix.Flock(int(f.Fd()), unix.LOCK_UN)
+		f.Close()
 	}
-	return fn()
+	n, err := recoverTransaction(root)
+	if err != nil {
+		unlock()
+		return nil, 0, err
+	}
+	return unlock, n, nil
 }
 func syncDir(path string) error {
 	f, err := os.Open(path)
@@ -209,58 +227,69 @@ func validateChanges(changes []Change) error {
 	}
 	return nil
 }
-func recoverTransaction(root string) error {
-	b, err := os.ReadFile(filepath.Join(root, journalName))
+
+// recoverTransaction finishes an interrupted batch and says how many files
+// it wrote.
+func recoverTransaction(root string) (int, error) {
+	journal := filepath.Join(root, journalName)
+	b, err := os.ReadFile(journal)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return 0, nil
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var tx transaction
 	if err = json.Unmarshal(b, &tx); err != nil {
-		return Fail("storage_error", "transaction journal is corrupt; restore it before reopening: %v", err)
+		return 0, Fail("storage_error", "transaction journal is corrupt; restore it before reopening: %v", err)
 	}
 	if tx.Version != 1 {
-		return Fail("storage_error", "unsupported transaction journal version")
+		return 0, Fail("storage_error", "unsupported transaction journal version")
 	}
 	if err = validateChanges(tx.Changes); err != nil {
-		return err
+		return 0, err
 	}
 	for _, c := range tx.Changes {
 		if err = safePath(root, c.Path); err != nil {
-			return err
+			return 0, err
 		}
 		current, readErr := os.ReadFile(filepath.Join(root, c.Path))
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-			return readErr
+			return 0, readErr
 		}
 		revision := ""
 		if readErr == nil {
 			revision = Digest(current)
 		}
 		if revision != c.ExpectedRevision && !(c.Delete && readErr != nil) && !(!c.Delete && revision == Digest(c.Content)) {
-			return Fail("revision_conflict", "%s changed during interrupted transaction; reconcile it with %s before retrying", c.Path, journalName)
+			conflict := &SaveConflict{Path: c.Path, Pending: c.Content, OnDisk: current}
+			if info, err := os.Stat(journal); err == nil {
+				conflict.Started = info.ModTime()
+			}
+			if info, err := os.Stat(filepath.Join(root, c.Path)); err == nil {
+				conflict.Edited = info.ModTime()
+			}
+			return 0, conflict
 		}
 	}
 	for _, c := range tx.Changes {
 		if c.Delete {
 			if err := os.Remove(filepath.Join(root, c.Path)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
+				return 0, err
 			}
 			if err := syncDir(filepath.Join(root, filepath.Dir(c.Path))); err != nil {
-				return err
+				return 0, err
 			}
 			continue
 		}
 		if err = atomicWrite(filepath.Join(root, c.Path), c.Content); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	if err = os.Remove(filepath.Join(root, journalName)); err != nil {
-		return err
+		return 0, err
 	}
-	return syncDir(root)
+	return len(tx.Changes), syncDir(root)
 }
 func commit(root string, changes []Change, preview bool) error {
 	return commitProtected(root, changes, preview, false)
@@ -380,7 +409,7 @@ func commitProtected(root string, changes []Change, preview, confirmLower bool) 
 	if err = atomicWrite(filepath.Join(root, journalName), b); err != nil {
 		return err
 	}
-	if err := recoverTransaction(root); err != nil {
+	if _, err := recoverTransaction(root); err != nil {
 		return err
 	}
 	if !confirmLower {
@@ -436,7 +465,10 @@ func Init(root, name string, preview bool) (Snapshot, error) {
 				return err
 			}
 		}
-		return commit(root, changes, false)
+		if err := commit(root, changes, false); err != nil {
+			return err
+		}
+		return ignoreLocalDir(root)
 	})
 	if err == nil {
 		err = locked(root, func() error { return reconcileAccess(root, &s) })
@@ -464,7 +496,7 @@ func load(root string) (Snapshot, error) {
 		return s, err
 	}
 	if err = Decode(b, &s.Manifest); err != nil {
-		return s, err
+		return s, &ManifestError{Err: err}
 	}
 	if err = validateManifest(s.Manifest); err != nil {
 		return s, err

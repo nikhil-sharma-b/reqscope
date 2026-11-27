@@ -70,7 +70,7 @@ func TestInvalidAndCancelledImport(t *testing.T) {
 	startImport(t, m, file)
 	wantScreen(t, m, "Import an API", "supported versions")
 	press(m, "esc")
-	rejectScreen(t, m, "Import an API")
+	rejectScreen(t, m, "supported versions")
 	if specs, _ := project.Specifications(root); len(specs) != 0 {
 		t.Fatal("invalid import wrote")
 	}

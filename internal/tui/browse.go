@@ -544,6 +544,10 @@ func (m *Model) envModules(e project.Environment) []string {
 }
 
 func (m *Model) openSelection() tea.Cmd {
+	if m.importFirst() {
+		m.startImport("")
+		return nil
+	}
 	switch m.tab {
 	case endpointsTab:
 		if m.schemas {

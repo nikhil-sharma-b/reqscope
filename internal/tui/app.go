@@ -115,8 +115,12 @@ type Model struct {
 	compareFrom string
 
 	modal modal
-	flash flash
-	busy  *busy
+	// launch is the screen before a project is open: Welcome, creating a
+	// project, or a Problem. window holds the open project for this window.
+	launch launchScreen
+	window *project.Window
+	flash  flash
+	busy   *busy
 	// now is the clock messages expire by; nil is the system clock.
 	now func() time.Time
 	// spinFrame is the busy spinner's frame; ticking tells the ticker
@@ -140,12 +144,14 @@ func NewWithCredentials(root string, c KeyConfig, credentials *project.Credentia
 	if err != nil {
 		return nil, err
 	}
-	m := &Model{root: root, credentials: credentials, keys: k, width: 80, height: 24, drafts: map[string]*draft{}}
+	m := &Model{credentials: credentials, keys: k, width: 80, height: 24, drafts: map[string]*draft{}}
 	if root == "" {
-		m.modal = initForm()
-	} else if err := m.open(); err != nil {
-		return nil, err
+		if root, err = os.Getwd(); err != nil {
+			return nil, err
+		}
 	}
+	// Init polls the project once it is open.
+	m.openFolder(root)
 	m.noteKeys()
 	return m, nil
 }
@@ -157,8 +163,8 @@ func (m *Model) noteKeys() {
 	}
 }
 
-// open loads a project for the first time. Failures here stop startup, as a
-// project that cannot be read has nothing safe to show.
+// open loads a project for the first time. Failures here stop it opening,
+// as a project that cannot be read has nothing safe to show.
 func (m *Model) open() error {
 	if _, err := project.Load(m.root); err != nil {
 		return err
@@ -181,6 +187,8 @@ func Run(root, keys string, in io.Reader, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		// Without a project here or above, Welcome offers to make one here.
+		root = cwd
 		found, err := project.Discover(cwd)
 		if err == nil {
 			root = found
@@ -214,6 +222,7 @@ func Run(root, keys string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	defer m.Close()
 	if warning != "" && m.flash.text != "" {
 		m.warn(m.flash.text + " · " + warning)
 	} else if warning != "" {
@@ -336,6 +345,9 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 	if m.modal != nil {
 		return m.modal.update(m, msg)
 	}
+	if m.launch != nil {
+		return m.launch.key(m, msg)
+	}
 	if m.credErr != nil {
 		return m.recoveryKey(msg)
 	}
@@ -418,6 +430,10 @@ func (m *Model) otherPane(name string) string {
 
 func (m *Model) paste(text string) {
 	if p, ok := m.modal.(interface{ paste(string) }); ok {
+		p.paste(text)
+		return
+	}
+	if p, ok := m.launch.(interface{ paste(string) }); ok && m.modal == nil {
 		p.paste(text)
 		return
 	}
@@ -602,6 +618,8 @@ func (m *Model) View() tea.View {
 	switch {
 	case m.tooSmall():
 		lines = m.tooSmallView(width, height)
+	case m.launch != nil:
+		lines = m.launchView(width, height)
 	case m.credErr != nil && m.root != "":
 		lines = m.recoveryView(width, height)
 	case m.root == "":
@@ -843,11 +861,15 @@ func (m *Model) hint(key, label string, tone hintTone) string {
 // close them, and one message on the right. A message wins over hints, which
 // drop from the right; ? never drops.
 func (m *Model) hintBar(width int) string {
-	hints := m.footerHints()
 	var help []string
 	if k := m.keys.key(actHelp); k != "" {
 		help = []string{m.hint(k, "all keys", hintPlain)}
 	}
+	return m.composeBar(m.footerHints(), help, width)
+}
+
+// composeBar lays out hints, then help, then the message on the right.
+func (m *Model) composeBar(hints, help []string, width int) string {
 	msg := m.message()
 	compose := func(left, msg string) string {
 		if msg == "" {
@@ -928,6 +950,9 @@ func (m *Model) footerHints() []string {
 			label := d.label
 			if d.id == actOpen {
 				label = [tabCount]string{"open request", "open", "edit", "open run", "edit"}[m.tab]
+				if m.importFirst() {
+					label = "import a spec"
+				}
 			}
 			items = append(items, item{d.footer, d.id, label})
 		}
@@ -954,6 +979,14 @@ func (m *Model) footerHints() []string {
 // never advertises a dead end.
 func (m *Model) hintApplies(id action) bool {
 	empty := m.listLen() == 0
+	if m.importFirst() {
+		switch id {
+		case actOpen:
+			return true
+		case actImport, actNewRequest:
+			return false
+		}
+	}
 	switch id {
 	case actOpen, actContract, actRunCase, actEditCase, actDuplicateCase, actDeleteCase,
 		actRunScenario, actCheckScenario, actApproveLogins, actDeleteScenario,
@@ -977,6 +1010,12 @@ func (m *Model) hintApplies(id action) bool {
 		return m.req != nil && m.req.request.BodyType != "form" && m.req.request.BodyType != "multipart"
 	}
 	return true
+}
+
+// importFirst is true on Endpoints before any spec is imported, where enter
+// imports.
+func (m *Model) importFirst() bool {
+	return m.screen == browseScreen && m.tab == endpointsTab && !m.schemas && len(m.data.specs) == 0
 }
 
 // overlay dims the screen and floats the modal in its centre.

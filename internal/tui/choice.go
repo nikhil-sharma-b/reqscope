@@ -64,11 +64,10 @@ func (c *choiceModal) preferredWidth() int { return 64 }
 
 // update moves with ↑↓ or j k and picks with enter; esc picks nothing.
 func (c *choiceModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
+	if moveChoice(&c.cursor, len(c.options), msg.String()) {
+		return nil
+	}
 	switch msg.String() {
-	case "up", "k":
-		c.cursor = max(0, c.cursor-1)
-	case "down", "j":
-		c.cursor = min(len(c.options)-1, c.cursor+1)
 	case "esc":
 		m.modal = c.back
 	case "enter":
@@ -91,38 +90,7 @@ func (c *choiceModal) content(m *Model, width, height int) (string, []string, []
 		body = append(body, "")
 	}
 	for i, o := range c.options {
-		selected := i == c.cursor
-		gutter, style := "  ", lipglossPlain
-		if o.danger {
-			style = badStyle
-		}
-		if selected {
-			gutter, style = "› ", style.Bold(true)
-		}
-		if o.gap {
-			body = append(body, "")
-		}
-		spans := []span{sp(gutter, accent), sp(o.label, style)}
-		if o.tag != "" {
-			spans = append(spans, sp(o.tag, quiet))
-		}
-		if o.destructive && o.consequence != "" {
-			spans = append(spans, plain(" — "), sp(o.consequence, warnStyle))
-		}
-		if o.meta != "" {
-			used := 0
-			for _, s := range spans {
-				used += ansi.StringWidth(s.text)
-			}
-			if room := width - used - 2; room >= 8 {
-				meta := middle(o.meta, room)
-				spans = append(spans, plain(strings.Repeat(" ", width-used-ansi.StringWidth(meta))), sp(meta, quiet))
-			}
-		}
-		body = append(body, row(spans, width, selected))
-		if o.description != "" {
-			body = append(body, "  "+quiet.Render(clip(o.description, width-2)))
-		}
+		body = append(body, o.rows(i == c.cursor, width)...)
 	}
 	enter, esc := c.enterLabel, c.escLabel
 	if enter == "" {
@@ -132,4 +100,56 @@ func (c *choiceModal) content(m *Model, width, height int) (string, []string, []
 		esc = "cancel"
 	}
 	return c.title, body, []string{hint("enter", enter), hint("↑↓", "move"), hint("esc", esc)}
+}
+
+// rows draws one option: the selected one on the selection fill, a
+// destructive one with its consequence in warn, then its description.
+func (o choiceOption) rows(selected bool, width int) []string {
+	var body []string
+	gutter, style := "  ", lipglossPlain
+	if o.danger {
+		style = badStyle
+	}
+	if selected {
+		gutter, style = "› ", style.Bold(true)
+	}
+	if o.gap {
+		body = append(body, "")
+	}
+	spans := []span{sp(gutter, accent), sp(o.label, style)}
+	if o.tag != "" {
+		spans = append(spans, sp(o.tag, quiet))
+	}
+	if o.destructive && o.consequence != "" {
+		spans = append(spans, plain(" — "), sp(o.consequence, warnStyle))
+	}
+	if o.meta != "" {
+		used := 0
+		for _, s := range spans {
+			used += ansi.StringWidth(s.text)
+		}
+		if room := width - used - 2; room >= 8 {
+			meta := middle(o.meta, room)
+			spans = append(spans, plain(strings.Repeat(" ", width-used-ansi.StringWidth(meta))), sp(meta, quiet))
+		}
+	}
+	body = append(body, row(spans, width, selected))
+	if o.description != "" {
+		body = append(body, "  "+quiet.Render(clip(o.description, width-2)))
+	}
+	return body
+}
+
+// moveChoice moves a Choice list's cursor for ↑↓ or j k and reports whether
+// the key was one of them.
+func moveChoice(cursor *int, n int, key string) bool {
+	switch key {
+	case "up", "k":
+		*cursor = max(0, *cursor-1)
+	case "down", "j":
+		*cursor = min(n-1, *cursor+1)
+	default:
+		return false
+	}
+	return true
 }

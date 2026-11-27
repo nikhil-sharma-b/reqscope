@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -1310,7 +1311,7 @@ func (m *Model) saveCase(d *draft, c project.Case, confirmed bool) tea.Cmd {
 	}
 	saved, err := project.SaveCase(m.root, c, revision, false)
 	if err != nil {
-		if pe, ok := err.(*project.Error); ok && pe.Code == "revision_conflict" {
+		if pe := (*project.Error)(nil); errors.As(err, &pe) && pe.Code == "revision_conflict" {
 			m.reconcile(d)
 			return nil
 		}

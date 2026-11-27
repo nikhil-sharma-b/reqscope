@@ -6,7 +6,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/nikhil-sharma-b/reqscope/internal/project"
 )
 
 // A modal takes every key until it closes. Each one says, on its last line,
@@ -586,31 +585,6 @@ func (f *formModal) content(m *Model, width, height int) (string, []string, []st
 		hints = append(hints, hint("←→", "choose"))
 	}
 	return f.title, body, append(hints, hint("esc", "cancel"))
-}
-
-func initForm() *formModal {
-	f := &formModal{title: "Create a Reqscope project", label: "create",
-		note: []string{"No project here yet. Reqscope keeps endpoints, saved requests and environments in a folder you can commit."},
-		fields: []*formField{
-			{label: "Folder", input: newInput(".", "."), note: "Where reqscope.yaml goes"},
-			{label: "Name", input: newInput("My API", "My API")},
-		}}
-	f.cancel = func(*Model) tea.Cmd { return tea.Quit }
-	f.submit = func(m *Model, f *formModal) (tea.Cmd, error) {
-		path := strings.TrimSpace(f.fields[0].value())
-		if _, err := project.Init(path, f.fields[1].value(), false); err != nil {
-			return nil, err
-		}
-		m.root = path
-		if err := m.open(); err != nil {
-			m.root = ""
-			return nil, err
-		}
-		m.ok("Project created. Press " + m.keyName(actImport) + " to import an API.")
-		// Init ran before there was a project, so polling starts here.
-		return m.poll(0), nil
-	}
-	return f
 }
 
 func sortedKeys[V any](m map[string]V) []string {
