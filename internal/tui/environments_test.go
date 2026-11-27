@@ -232,7 +232,6 @@ func TestExternalChangesReloadCleanDraftsAndKeepEditedOnes(t *testing.T) {
 	root := workspace(t, "https://api.example.test", "staging", false)
 	c := saveCase(t, root, "Saved", project.RequestDraft{Module: "api", Method: "GET", URL: "/original", BodyType: "raw"})
 	m := newModel(t, root)
-	goTo(m, "saved requests")
 	press(m, "enter")
 	c.Request.URL = "/external"
 	external, err := project.SaveCase(root, c.Case, c.Revision, false)

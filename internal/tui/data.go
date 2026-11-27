@@ -24,10 +24,15 @@ type workspace struct {
 	gen int
 	// specGen increases whenever specifications change, retiring caches built
 	// from them.
-	specGen   int
-	snapshot  project.Snapshot
-	specs     []project.Specification
-	cases     []project.CaseResource
+	specGen  int
+	snapshot project.Snapshot
+	specs    []project.Specification
+	cases    []project.CaseResource
+	// caseRuns is each saved request's latest run, by case ID. caseGen
+	// increases when cases or their runs change, retiring the endpoint rows
+	// built from them.
+	caseRuns  map[string]project.Run
+	caseGen   int
 	scenarios []project.ScenarioResource
 	// modules names each API by its title, for people rather than UUIDs.
 	modules    map[string]string
@@ -46,6 +51,7 @@ type loadedMsg struct {
 	snapshot  *project.Snapshot
 	specs     *[]project.Specification
 	cases     *[]project.CaseResource
+	caseRuns  map[string]project.Run
 	scenarios *[]project.ScenarioResource
 	review    *project.AccessReview
 	reviewErr error
@@ -85,6 +91,8 @@ func loadWorkspace(root, env string, prev project.Fingerprint, prevReviewEnv str
 	if fp.Cases != prev.Cases {
 		if cases, err := project.Cases(root); err == nil {
 			msg.cases = &cases
+			// A missing or unreadable history only means "not run" on the rows.
+			msg.caseRuns, _ = project.LatestCaseRuns(root)
 		} else {
 			msg.errs = append(msg.errs, err)
 		}
@@ -126,6 +134,18 @@ func (m *Model) sync() {
 	m.applyLoad(loadWorkspace(m.root, m.data.activeEnv, m.data.fp, m.data.reviewEnv, m.credentials, m.data.gen))
 }
 
+// refreshCaseRuns re-reads each saved request's latest run after the app
+// sends or runs something, so the rows under the endpoints show it.
+func (m *Model) refreshCaseRuns() {
+	if m.root == "" {
+		return
+	}
+	if runs, err := project.LatestCaseRuns(m.root); err == nil {
+		m.data.caseRuns = runs
+		m.data.caseGen++
+	}
+}
+
 // reloadAll forgets every fingerprint so each area is read again.
 func (m *Model) reloadAll() {
 	m.data.fp = project.Fingerprint{}
@@ -153,6 +173,8 @@ func (m *Model) applyLoad(msg loadedMsg) {
 	}
 	if msg.cases != nil {
 		m.data.cases = *msg.cases
+		m.data.caseRuns = msg.caseRuns
+		m.data.caseGen++
 		m.reconcileDrafts()
 	}
 	if msg.scenarios != nil {

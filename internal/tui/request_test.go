@@ -102,7 +102,6 @@ func TestSendMatchesTheCLIByteForByte(t *testing.T) {
 	saveCase(t, root, "Parity", d)
 	// A narrow terminal shows one pane; the response takes over after a send.
 	m := newModel(t, root, 90, 30)
-	goTo(m, "saved requests")
 	press(m, "enter", "s")
 	if first, second := <-received, <-received; first != second || first != `POST /v1/items?q=one&q=two a,b {"name":"edited"}` {
 		t.Fatalf("%q != %q", first, second)
@@ -128,7 +127,6 @@ func TestRunningRequestCanBeCancelled(t *testing.T) {
 	root := workspace(t, server.URL, "staging", false)
 	saveCase(t, root, "Slow", project.RequestDraft{Module: "api", Method: "GET", URL: "/"})
 	m := newModel(t, root)
-	goTo(m, "saved requests")
 	press(m, "enter")
 	prepare := send(m, "s")
 	_, transport := m.Update(prepare())
@@ -154,7 +152,6 @@ func TestUploadReferenceMatchesTheCLI(t *testing.T) {
 	d := project.RequestDraft{Module: "api", Method: "POST", URL: "/", BodyType: "multipart", Form: []project.FormField{{Name: "tag", Value: "one"}, {Name: "tag", Value: "two"}}}
 	saveCase(t, root, "Upload", d)
 	m := newModel(t, root)
-	goTo(m, "saved requests")
 	press(m, "enter", "f")
 	wantScreen(t, m, "Attach a file", "Which form field")
 	press(m, "enter")
@@ -217,7 +214,6 @@ func TestSavedRequestEditsAreProtectedUntilSaved(t *testing.T) {
 	root := workspace(t, "https://api.example.test", "staging", false)
 	c := saveCase(t, root, "Items", project.RequestDraft{Module: "api", Method: "GET", URL: "/items", Variables: map[string]string{"name": "kept"}})
 	m := newModel(t, root)
-	goTo(m, "saved requests")
 	press(m, "enter", "enter", "ctrl+u")
 	typeText(m, "/edited")
 	press(m, "enter")
@@ -272,8 +268,7 @@ func TestSavedRequestRunsLikeTheCLIAndReportsChecks(t *testing.T) {
 		t.Fatalf("%d %s %s", code, &out, &diag)
 	}
 	m := newModel(t, root)
-	goTo(m, "saved requests")
-	press(m, "r")
+	press(m, "s")
 	if calls != 2 {
 		t.Fatalf("calls=%d", calls)
 	}

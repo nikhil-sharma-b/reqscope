@@ -238,7 +238,6 @@ func TestSharedRequestNamesItsScenariosBeforeSaving(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newModel(t, root, 160, 50)
-	goTo(m, "saved requests")
 	wantScreen(t, m, "Used by", "Affected")
 	press(m, "enter", "enter", "ctrl+u")
 	typeText(m, "/changed")

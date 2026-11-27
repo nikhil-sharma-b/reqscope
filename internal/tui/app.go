@@ -31,15 +31,14 @@ type tabID int
 
 const (
 	endpointsTab tabID = iota
-	savedTab
 	scenariosTab
 	historyTab
 	envTab
 	tabCount
 )
 
-var tabNames = [tabCount]string{"Endpoints", "Saved", "Scenarios", "History", "Environments"}
-var tabContexts = [tabCount]string{"endpoints", "saved", "scenarios", "history", "environments"}
+var tabNames = [tabCount]string{"Endpoints", "Scenarios", "History", "Environments"}
+var tabContexts = [tabCount]string{"endpoints", "scenarios", "history", "environments"}
 
 type flashKind int
 
@@ -94,12 +93,10 @@ type Model struct {
 	tab    tabID
 	lists  [tabCount]listState
 
-	schemas      bool
-	methodFilter string
-	groupByTag   bool
-	epCache      endpointCache
-	schemaCache  schemaCache
-	preview      previewCache
+	schemas     bool
+	epCache     endpointCache
+	schemaCache schemaCache
+	preview     previewCache
 
 	drafts    map[string]*draft
 	req       *draft
@@ -379,6 +376,11 @@ func (m *Model) context() string {
 		}
 		return "form"
 	}
+	if m.screen == browseScreen && m.tab == endpointsTab {
+		if _, ok := m.selectedCase(); ok {
+			return "saved"
+		}
+	}
 	return tabContexts[m.tab]
 }
 
@@ -396,7 +398,7 @@ func (m *Model) back() tea.Cmd {
 	case m.screen == requestScreen:
 		m.screen = browseScreen
 	case m.lists[m.tab].query() != "":
-		m.lists[m.tab].clearFilter()
+		m.clearFind()
 	case m.tab == historyTab && m.compareFrom != "":
 		m.compareFrom = ""
 		m.say("Comparison cancelled")
@@ -454,8 +456,8 @@ func (m *Model) do(id action) tea.Cmd {
 		m.modal = m.commandMenu()
 	case actEnvironment:
 		m.modal = m.envPicker("")
-	case actTab1, actTab2, actTab3, actTab4, actTab5:
-		m.switchTab(map[action]tabID{actTab1: endpointsTab, actTab2: savedTab, actTab3: scenariosTab, actTab4: historyTab, actTab5: envTab}[id])
+	case actTab1, actTab3, actTab4, actTab5:
+		m.switchTab(map[action]tabID{actTab1: endpointsTab, actTab3: scenariosTab, actTab4: historyTab, actTab5: envTab}[id])
 	case actFocus:
 		m.focusPane(!m.rightFocused())
 	case actUp, actDown, actTop, actBottom, actPageDown, actPageUp:
@@ -513,7 +515,8 @@ func (m *Model) cancelBusy() tea.Cmd {
 // the screen where it applies.
 func (m *Model) runCommand(id action) tea.Cmd {
 	d := m.keys.def(id)
-	tabs := map[scope]tabID{scopeEndpoints: endpointsTab, scopeSaved: savedTab, scopeScenarios: scenariosTab, scopeHistory: historyTab, scopeEnvs: envTab}
+	// Saved requests live under their endpoints, on Endpoints.
+	tabs := map[scope]tabID{scopeEndpoints: endpointsTab, scopeSaved: endpointsTab, scopeScenarios: scenariosTab, scopeHistory: historyTab, scopeEnvs: envTab}
 	here := contexts[m.context()]
 	for _, s := range d.scopes {
 		if slicesContains(here, s) {
@@ -658,7 +661,8 @@ func (m *Model) workspaceView(width, height int) []string {
 }
 
 // places are the three a project is organised into, in key order. Saved
-// requests and environments are reached from the command menu.
+// requests sit under their endpoints; environments are reached from the
+// command menu.
 var places = []tabID{endpointsTab, historyTab, scenariosTab}
 
 // header names the project and the places, and says where a request will go:
@@ -926,6 +930,11 @@ func (m *Model) message() string {
 // footerHints are the hints for what has focus, at most three before ?, the
 // primary action first.
 func (m *Model) footerHints() []string {
+	if m.screen == browseScreen {
+		if hints := m.browseHints(); hints != nil {
+			return hints
+		}
+	}
 	chain := contexts[m.context()]
 	type item struct {
 		order int
@@ -949,10 +958,7 @@ func (m *Model) footerHints() []string {
 			}
 			label := d.label
 			if d.id == actOpen {
-				label = [tabCount]string{"open request", "open", "edit", "open run", "edit"}[m.tab]
-				if m.importFirst() {
-					label = "import a spec"
-				}
+				label = m.openLabel()
 			}
 			items = append(items, item{d.footer, d.id, label})
 		}
@@ -975,6 +981,41 @@ func (m *Model) footerHints() []string {
 	return out
 }
 
+// openLabel says what enter does on the list in front of the person.
+func (m *Model) openLabel() string {
+	if m.importFirst() {
+		return "import a spec"
+	}
+	return [tabCount]string{"open request", "edit", "open run", "edit"}[m.tab]
+}
+
+// browseHints are the states of a list whose hints are not the scope's
+// usual ones: the preview pane in focus, a find that matched nothing, and a
+// saved request, whose other actions are in the command menu.
+func (m *Model) browseHints() []string {
+	switch {
+	case m.detailFocus:
+		return []string{m.hint(m.keyName(actOpen), m.openLabel(), hintPrimary), m.hint(m.keyName(actFocus), "back to list", hintPlain), m.hint("↑↓", "scroll", hintPlain)}
+	case m.listLen() == 0 && m.lists[m.tab].query() != "" && !m.lists[m.tab].filtering:
+		hints := []string{m.hint("esc", "clear find", hintPrimary)}
+		if k := m.keys.key(actEnvironment); k != "" {
+			hints = append(hints, m.hint(k, "environment", hintPlain))
+		}
+		return hints
+	case m.context() == "saved":
+		tone := hintPlain
+		if e, ok := m.envByID(m.data.activeEnv); ok && e.Classification == "production" {
+			tone = hintDanger
+		}
+		hints := []string{m.hint(m.keyName(actOpen), "open request", hintPrimary)}
+		if k := m.keys.key(actRunCase); k != "" {
+			hints = append(hints, m.hint(k, "run", tone))
+		}
+		return append(hints, m.hint(m.keyName(actPalette), "actions", hintPlain))
+	}
+	return nil
+}
+
 // hintApplies hides keys that cannot do anything right now, so the footer
 // never advertises a dead end.
 func (m *Model) hintApplies(id action) bool {
@@ -992,7 +1033,7 @@ func (m *Model) hintApplies(id action) bool {
 		actRunScenario, actCheckScenario, actApproveLogins, actDeleteScenario,
 		actPin, actCompare, actDeleteRun, actUseEnv, actCredentials, actAuthorize, actDeleteEnv:
 		return !empty
-	case actMethod, actGroup, actSchemas:
+	case actSchemas:
 		return len(m.data.specs) > 0
 	case actFilter:
 		return !empty || m.lists[m.tab].query() != ""
@@ -1015,7 +1056,7 @@ func (m *Model) hintApplies(id action) bool {
 // importFirst is true on Endpoints before any spec is imported, where enter
 // imports.
 func (m *Model) importFirst() bool {
-	return m.screen == browseScreen && m.tab == endpointsTab && !m.schemas && len(m.data.specs) == 0
+	return m.screen == browseScreen && m.tab == endpointsTab && !m.schemas && len(m.data.specs) == 0 && len(m.data.cases) == 0
 }
 
 // overlay dims the screen and floats the modal in its centre.

@@ -676,10 +676,10 @@ func (m *Model) inputKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		case "enter":
 			l.filtering = false
 			if l.query() == "" {
-				l.clearFilter()
+				m.clearFind()
 			}
 		case "esc":
-			l.clearFilter()
+			m.clearFind()
 		case "up", "ctrl+p":
 			m.navigate(actUp)
 		case "down", "ctrl+n":
@@ -1215,6 +1215,7 @@ func (m *Model) startSend(key string, request project.RequestDraft, confirmation
 func (m *Model) finishSend(msg exchangeMsg) tea.Cmd {
 	msg.cancel()
 	m.busy = nil
+	m.refreshCaseRuns()
 	d := m.drafts[msg.key]
 	if d != nil && (msg.result.RunID != "" || msg.result.Status != 0) {
 		d.setExchange(msg.result)

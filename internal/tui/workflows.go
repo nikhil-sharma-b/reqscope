@@ -35,11 +35,7 @@ func (m *Model) caseAction(id action) (bool, tea.Cmd) {
 			return true, nil
 		}
 		m.sync()
-		for i, item := range m.filteredCases() {
-			if item.ID == copy.ID {
-				m.lists[savedTab].cursor = i
-			}
-		}
+		m.selectCase(copy.ID)
 		m.ok("Duplicated as “" + copy.Name + "”")
 	case actDeleteCase:
 		m.modal = &confirmModal{title: "Delete “" + c.Name + "”?", yes: "delete", danger: true,
@@ -308,6 +304,7 @@ func (m *Model) finishScenario(msg scenarioFinishedMsg) {
 		m.busy.cancel()
 	}
 	m.busy = nil
+	m.refreshCaseRuns()
 	m.scenarioEvents, m.scenarioApprovals, m.scenarioPaused = nil, nil, false
 	m.modal = m.reportViewer(m.scenarioName(msg.report.ScenarioID), msg.report)
 	switch {

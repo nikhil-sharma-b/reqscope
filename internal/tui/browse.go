@@ -27,7 +27,9 @@ func (m *Model) browseView(width, height int) []string {
 	if m.tab == endpointsTab && m.schemas {
 		title = "Schemas"
 	}
-	hasPreview := m.listLen() > 0
+	// Endpoints keeps its preview pane with nothing to show once a find
+	// matches nothing, so the person sees the find, not a missing pane.
+	hasPreview := m.listLen() > 0 || m.tab == endpointsTab && !m.importFirst()
 	list := func(w int, focused bool) []string {
 		lines := m.listView(w-4, height-2)
 		l := &m.lists[m.tab]
@@ -35,12 +37,12 @@ func (m *Model) browseView(width, height int) []string {
 		if hasPreview {
 			other = m.otherPane("Preview")
 		}
-		return drawPane(pane{title: title, count: strconv.Itoa(m.listCount()), other: other, lines: lines,
+		return drawPane(pane{title: title, count: m.paneCount(), other: other, lines: lines,
 			scroll: scrollInfo{l.offset, l.page, m.listLen()}, focused: focused}, w, height)
 	}
 	preview := func(w int, focused bool) []string {
 		body, scroll := m.detailLines(w-4, height-2)
-		return drawPane(pane{title: "Preview", other: m.otherPane(title), lines: body, scroll: scroll, focused: focused}, w, height)
+		return drawPane(pane{title: m.previewTitle(), other: m.otherPane(title), lines: body, scroll: scroll, focused: focused}, w, height)
 	}
 	// Below the split width one pane shows at a time: whichever has focus.
 	if width < splitWidth {
@@ -51,6 +53,31 @@ func (m *Model) browseView(width, height int) []string {
 	}
 	listWidth := max(44, width*46/100)
 	return join(height, list(listWidth, !m.detailFocus), preview(width-listWidth, m.detailFocus))
+}
+
+// paneCount follows the list's title: how many it holds, and during a find
+// on Endpoints how many of them match.
+func (m *Model) paneCount() string {
+	n := strconv.Itoa(m.listCount())
+	if m.tab == endpointsTab && !m.schemas && m.lists[endpointsTab].query() != "" {
+		return n + " of " + strconv.Itoa(m.unfilteredCount())
+	}
+	return n
+}
+
+// previewTitle names what the preview shows: on Endpoints the selected
+// endpoint or saved request.
+func (m *Model) previewTitle() string {
+	if m.tab == endpointsTab && !m.schemas {
+		if e, ok := m.selectedEndpoint(); ok {
+			return e.Method + " " + e.Path
+		}
+		if c, ok := m.selectedCase(); ok {
+			return c.Name
+		}
+		return ""
+	}
+	return "Preview"
 }
 
 // detailLines is the preview scrolled to where the person left it, and the
@@ -64,6 +91,9 @@ func (m *Model) detailLines(width, height int) ([]string, scrollInfo) {
 // previewLines describes the selection in full on wide screens.
 func (m *Model) previewLines(width int) []string {
 	if m.listLen() == 0 {
+		if m.tab == endpointsTab && !m.schemas && !m.importFirst() {
+			return []string{quiet.Render("Nothing selected.")}
+		}
 		return nil
 	}
 	switch m.tab {
@@ -77,7 +107,6 @@ func (m *Model) previewLines(width int) []string {
 		if e, ok := m.selectedEndpoint(); ok {
 			return m.endpointPreview(e, width)
 		}
-	case savedTab:
 		if c, ok := m.selectedCase(); ok {
 			return m.casePreview(c, width)
 		}
@@ -108,10 +137,10 @@ func section(title string) string { return accentBold.Render(title) }
 
 // param is one contract input, read from either OpenAPI generation.
 type param struct {
-	name, in, kind string
-	required       bool
-	example        any
-	description    string
+	name, in, kind    string
+	required          bool
+	example, fallback any
+	description       string
 }
 
 func endpointParams(e project.Endpoint) []param {
@@ -139,6 +168,7 @@ func endpointParams(e project.Endpoint) []param {
 				if x.example == nil {
 					x.example = schema["example"]
 				}
+				x.fallback = schema["default"]
 			}
 			if x.in == "body" {
 				continue
@@ -166,8 +196,11 @@ func exampleText(v any) string {
 	return string(b)
 }
 
+// paramPlaces orders an endpoint's inputs the way a request is read.
+var paramPlaces = []struct{ in, title string }{{"path", "Path"}, {"query", "Query"}, {"header", "Headers"}, {"cookie", "Cookies"}}
+
 func (m *Model) endpointPreview(e project.EndpointMatch, width int) []string {
-	lines := []string{methodStyle(e.Method).Render(e.Method) + "  " + styledPath(e.Path, bold)}
+	var lines []string
 	if e.Summary != "" {
 		lines = append(lines, wrap(e.Summary, width)...)
 	}
@@ -176,26 +209,51 @@ func (m *Model) endpointPreview(e project.EndpointMatch, width int) []string {
 			lines = append(lines, quiet.Render(line))
 		}
 	}
-	if params := endpointParams(e.Endpoint); len(params) > 0 {
-		lines = append(lines, "", section("Parameters"))
-		nameWidth := 0
-		for _, p := range params {
-			nameWidth = max(nameWidth, ansi.StringWidth(p.name))
+	if len(m.data.specs) > 1 {
+		lines = append(lines, quiet.Render(clip("From "+m.moduleName(e.ModuleID)+" · "+m.sourcePlace(e.Source), width)))
+	}
+	if deprecated, _ := e.Operation["deprecated"].(bool); deprecated {
+		lines = append(lines, quiet.Render("Deprecated: it still opens and sends."))
+	}
+	if spec := m.specByID(e.SourceID); spec != nil {
+		if notes := endpointNotes(spec.Diagnostics, e.Endpoint); len(notes) > 0 {
+			lines = append(lines, "", warnStyle.Render("▲ Partly supported: ")+partlySupported(notes))
+			lines = append(lines, quiet.Render("You can still open and send it."))
 		}
-		nameWidth = min(nameWidth, 24)
+	}
+	params := endpointParams(e.Endpoint)
+	nameWidth := 0
+	for _, p := range params {
+		nameWidth = max(nameWidth, ansi.StringWidth(p.name))
+	}
+	nameWidth = min(nameWidth, 24)
+	for _, place := range paramPlaces {
+		var rows []string
 		for _, p := range params {
-			spans := []span{plain(pad(p.name, nameWidth)), plain("  "), sp(pad(p.in, 6), quiet), plain(" "), sp(pad(p.kind, 8), quiet)}
+			if p.in != place.in {
+				continue
+			}
+			var facts []string
+			if p.kind != "" {
+				facts = append(facts, p.kind)
+			}
 			if p.required {
-				spans = append(spans, plain(" "), sp("required", accent))
+				facts = append(facts, "required")
+			}
+			if d := exampleText(p.fallback); d != "" {
+				facts = append(facts, "default "+d)
 			}
 			if ex := exampleText(p.example); ex != "" {
-				spans = append(spans, plain("  "), sp("e.g. "+ex, quiet))
+				facts = append(facts, "e.g. "+ex)
 			}
-			lines = append(lines, row(spans, width, false))
+			rows = append(rows, row([]span{plain(pad(p.name, nameWidth)), plain("  "), sp(strings.Join(facts, " · "), quiet)}, width, false))
+		}
+		if len(rows) > 0 {
+			lines = append(append(lines, "", section(place.title)), rows...)
 		}
 	}
 	if body := requestBody(e.Endpoint); body != "" {
-		lines = append(lines, "", section("Body"), body)
+		lines = append(lines, "", section("Body")+"  "+body)
 		for _, line := range m.endpointSamples(e.Endpoint)[requestSampleKey] {
 			lines = append(lines, quiet.Render(clip(line, width)))
 		}
@@ -221,15 +279,29 @@ func (m *Model) endpointPreview(e project.EndpointMatch, width int) []string {
 			}
 		}
 	}
-	lines = append(lines, "")
-	if len(e.Tags) > 0 {
-		lines = append(lines, quiet.Render("Tags       ")+strings.Join(e.Tags, ", "))
+	return append(lines, "", quiet.Render(clip("Enter opens a request filled in from this contract.", width)))
+}
+
+// partlySupported says in a few words what Reqscope does not check about an
+// endpoint: the schema features it shows but does not validate, or the
+// importer's own words for anything else.
+func partlySupported(notes []string) string {
+	var keywords, other []string
+	seen := map[string]bool{}
+	for _, d := range notes {
+		if path, ok := strings.CutPrefix(d, unsupportedNote); ok {
+			if k := path[strings.LastIndex(path, "/")+1:]; !seen[k] {
+				seen[k] = true
+				keywords = append(keywords, k)
+			}
+			continue
+		}
+		other = append(other, d)
 	}
-	if id, _ := e.Operation["operationId"].(string); id != "" {
-		lines = append(lines, quiet.Render("Operation  ")+id)
+	if len(keywords) > 0 {
+		return "responses are not checked against " + strings.Join(keywords, ", ") + "."
 	}
-	lines = append(lines, quiet.Render("From       ")+quiet.Render(m.moduleName(e.ModuleID)+"  "+filepath.Base(e.Source)))
-	return lines
+	return other[0]
 }
 
 func requestBody(e project.Endpoint) string {
@@ -335,35 +407,98 @@ func yamlLine(line string) string {
 	return line
 }
 
+// casePreview summarises a saved request: where it goes, the file that
+// keeps it, its checks and how it last went.
 func (m *Model) casePreview(c project.CaseResource, width int) []string {
 	method, path := m.caseRoute(c.Request)
-	lines := []string{bold.Render(c.Name), methodStyle(method).Render(method) + "  " + styledPath(path, lipglossPlain)}
-	if c.Request.Module != "" {
+	var query []string
+	for _, f := range c.Request.Query {
+		query = append(query, f.Name+"="+f.Value)
+	}
+	if len(query) > 0 {
+		path += "?" + strings.Join(query, "&")
+	}
+	lines := []string{clip(methodStyle(method).Render(method)+" "+styledPath(path, lipglossPlain), width),
+		quiet.Render(clip("cases/"+c.ID+".yaml", width))}
+	if c.Request.Module != "" && c.Request.EndpointID == "" {
 		lines = append(lines, quiet.Render("API  ")+m.moduleName(c.Request.Module))
 	}
 	if d := m.drafts["case:"+c.ID]; d != nil && d.dirty() {
-		lines = append(lines, warnStyle.Render("Edited and not saved yet"))
+		lines = append(lines, warnStyle.Render("● Edited and not saved yet"))
 	}
-	lines = append(lines, "")
-	lines = append(lines, fieldLines("Query", c.Request.Query, "=", width)...)
-	lines = append(lines, fieldLines("Headers", c.Request.Headers, ": ", width)...)
-	if c.Request.Body != "" || c.Request.BodyFile != "" || len(c.Request.Form) > 0 {
-		lines = append(lines, section("Body")+"  "+quiet.Render(bodyLabel(c.Request.BodyType)))
-		for i, line := range bodyPreview(c.Request, width) {
-			if i >= 8 {
-				break
-			}
-			lines = append(lines, line)
+	if checks := caseChecks(c.Validation); len(checks) > 0 {
+		lines = append(lines, "", section("Checks"))
+		labelWidth := 0
+		for _, ch := range checks {
+			labelWidth = max(labelWidth, ansi.StringWidth(ch[0]))
 		}
-		lines = append(lines, "")
+		labelWidth = min(labelWidth, 24)
+		for _, ch := range checks {
+			lines = append(lines, row([]span{plain(pad(ch[0], labelWidth)), plain("  "), sp(ch[1], quiet)}, width, false))
+		}
 	}
-	if assertions, ok := c.Validation["assertions"].([]any); ok && len(assertions) > 0 {
-		lines = append(lines, quiet.Render("Checks     ")+fmt.Sprintf("%d", len(assertions)))
+	lines = append(lines, "", section("Last run"))
+	if r, ok := m.data.caseRuns[c.ID]; ok {
+		verdict := okStyle.Render("✓ passed")
+		switch n := failedChecks(r.Response.Checks); {
+		case n > 0:
+			verdict = badStyle.Render(fmt.Sprintf("✕ %d check%s failed", n, plural(n, "", "s")))
+		case r.Outcome == "failed":
+			verdict = badStyle.Render("✕ failed")
+		}
+		facts := ago(r.StartedAt, m.clock())
+		if r.Response.Status != 0 {
+			facts += fmt.Sprintf(" · %d ms", r.Response.DurationMS)
+		}
+		lines = append(lines, verdict+"  "+quiet.Render(facts))
+	} else {
+		lines = append(lines, quiet.Render("Not run yet."))
+	}
+	if ignored := append(append([]string(nil), c.ComparisonIgnore.JSONPointers...), c.ComparisonIgnore.Headers...); len(ignored) > 0 {
+		lines = append(lines, "", clip(quiet.Render("ignored  ")+strings.Join(ignored, ", "), width))
 	}
 	if names := m.caseUsers(c.ID); len(names) > 0 {
-		lines = append(lines, quiet.Render("Used by    ")+strings.Join(names, ", "))
+		lines = append(lines, clip(quiet.Render("Used by  ")+strings.Join(names, ", "), width))
 	}
-	return lines
+	hint := "Enter opens it to edit."
+	if k := m.keys.key(actRunCase); k != "" {
+		hint += " " + k + " runs it as saved."
+	}
+	return append(lines, "", quiet.Render(clip(hint, width)))
+}
+
+// caseChecks lists a saved request's checks as what they look at and what
+// they expect.
+func caseChecks(validation map[string]any) [][2]string {
+	var out [][2]string
+	if on, _ := validation["responseSchema"].(bool); on {
+		out = append(out, [2]string{"response", "matches the contract"})
+	}
+	items, _ := validation["assertions"].([]any)
+	for _, item := range items {
+		a, _ := item.(map[string]any)
+		kind, _ := a["kind"].(string)
+		name, _ := a["name"].(string)
+		pointer, _ := a["pointer"].(string)
+		value := exampleText(a["value"])
+		switch kind {
+		case "status-equals":
+			out = append(out, [2]string{"status", "= " + value})
+		case "status-range":
+			out = append(out, [2]string{"status", exampleText(a["min"]) + "–" + exampleText(a["max"])})
+		case "header-present":
+			out = append(out, [2]string{name, "present"})
+		case "header-equals":
+			out = append(out, [2]string{name, "= " + value})
+		case "json-present":
+			out = append(out, [2]string{pointer, "present"})
+		case "json-equals":
+			out = append(out, [2]string{pointer, "= " + value})
+		default:
+			out = append(out, [2]string{kind, value})
+		}
+	}
+	return out
 }
 
 func fieldLines(title string, fields []project.RequestField, sep string, width int) []string {
@@ -558,9 +693,7 @@ func (m *Model) openSelection() tea.Cmd {
 		}
 		if e, ok := m.selectedEndpoint(); ok {
 			m.openEndpoint(e)
-		}
-	case savedTab:
-		if c, ok := m.selectedCase(); ok {
+		} else if c, ok := m.selectedCase(); ok {
 			m.openCase(c)
 		}
 	case scenariosTab:
@@ -593,20 +726,6 @@ func (m *Model) endpointAction(id action) (bool, tea.Cmd) {
 		}
 	case actNewRequest:
 		m.newRequest()
-	case actMethod:
-		methods := []string{"", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
-		for i, method := range methods {
-			if method == m.methodFilter {
-				m.methodFilter = methods[(i+1)%len(methods)]
-				break
-			}
-		}
-		m.lists[endpointsTab].cursor, m.lists[endpointsTab].offset = 0, 0
-		m.skipHeader(1)
-	case actGroup:
-		m.groupByTag = !m.groupByTag
-		m.lists[endpointsTab].cursor, m.lists[endpointsTab].offset = 0, 0
-		m.skipHeader(1)
 	case actSchemas:
 		m.schemas = !m.schemas
 		m.lists[endpointsTab] = listState{}
@@ -866,6 +985,7 @@ func (m *Model) confirmImport(preview project.Specification, location string, ca
 		m.sync()
 		m.screen, m.tab, m.schemas = browseScreen, endpointsTab, false
 		m.lists[endpointsTab] = listState{}
+		m.skipHeader(1)
 		m.ok(fmt.Sprintf("Imported %d endpoint%s. Set a base URL for this API in Environments (%s).", len(preview.Endpoints), plural(len(preview.Endpoints), "", "s"), m.keyName(actTab5)))
 		return nil
 	}

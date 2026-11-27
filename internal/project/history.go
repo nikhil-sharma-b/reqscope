@@ -166,6 +166,32 @@ func History(root, caseID string, limit, offset int) (page HistoryPage, err erro
 	return
 }
 
+// LatestCaseRuns is each saved request's most recent run, keyed by its ID,
+// with its check results; bodies and headers are dropped once read, so the
+// result says how each last went without keeping the responses.
+func LatestCaseRuns(root string) (map[string]Run, error) {
+	out := map[string]Run{}
+	err := historyDB(root, func(db *sql.DB) error {
+		rows, e := db.Query("SELECT id,case_id,pinned,evidence FROM runs WHERE seq IN (SELECT MAX(seq) FROM runs WHERE case_id!='' GROUP BY case_id)")
+		if e != nil {
+			return e
+		}
+		defer rows.Close()
+		for rows.Next() {
+			r, e := scanRun(rows)
+			if e != nil {
+				return e
+			}
+			r.Scenario = nil
+			r.Request.Body, r.Request.Headers = "", nil
+			r.Response.Body, r.Response.Headers = "", nil
+			out[r.CaseID] = r
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 type runScanner interface{ Scan(...any) error }
 
 func scanRun(row runScanner) (r Run, err error) {

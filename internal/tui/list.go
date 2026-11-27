@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +40,12 @@ func (l *listState) clearFilter() {
 	l.cursor, l.offset = 0, 0
 }
 
+// clearFind ends the find on the current list and selects its first row.
+func (m *Model) clearFind() {
+	m.lists[m.tab].clearFilter()
+	m.skipHeader(1)
+}
+
 // cursorItem counts selectable rows before the cursor, for the n/total readout.
 func (l *listState) cursorItem(m *Model) int {
 	src := m.source()
@@ -68,8 +76,6 @@ func (m *Model) source() source {
 			return m.schemaSource()
 		}
 		return m.endpointSource()
-	case savedTab:
-		return m.caseSource()
 	case scenariosTab:
 		return m.scenarioSource()
 	case historyTab:
@@ -81,6 +87,9 @@ func (m *Model) source() source {
 func (m *Model) listLen() int { return m.source().n }
 
 func (m *Model) listCount() int {
+	if m.tab == endpointsTab && !m.schemas {
+		return m.endpoints().count
+	}
 	src := m.source()
 	n := 0
 	for i := range src.n {
@@ -175,11 +184,16 @@ func (m *Model) listView(width, height int) []string {
 	l := &m.lists[m.tab]
 	src := m.source()
 	lines := []string{m.listHeading(width, src)}
-	rows := max(1, height-1)
+	// Endpoints names its count in the pane title, so the line under it is
+	// only for a find.
+	if m.tab == endpointsTab && !m.schemas && l.query() == "" && !l.filtering {
+		lines = nil
+	}
+	rows := max(1, height-len(lines))
 	l.page = rows
 	if src.n == 0 {
-		if l.query() == "" && !l.filtering && m.methodFilter == "" {
-			lines[0] = ""
+		if l.query() == "" && !l.filtering {
+			lines = []string{""}
 		}
 		lines = append(lines, "")
 		for _, line := range src.empty {
@@ -211,18 +225,11 @@ func (m *Model) listView(width, height int) []string {
 func (m *Model) listHeading(width int, src source) string {
 	l := &m.lists[m.tab]
 	count := m.listCount()
-	var chips []string
-	if m.tab == endpointsTab && !m.schemas {
-		if m.methodFilter != "" {
-			chips = append(chips, methodStyle(m.methodFilter).Render(m.methodFilter)+quiet.Render(" only"))
-		}
-		if m.groupByTag {
-			chips = append(chips, quiet.Render("by tag"))
-		}
-	}
-	right := strings.Join(chips, "   ")
+	right := ""
 	var left string
 	switch {
+	case m.tab == endpointsTab && !m.schemas && (l.filtering || l.query() != ""):
+		left = accentBold.Render("/") + " " + l.filter.view(max(1, width-4), l.filtering)
 	case l.filtering:
 		left = accentBold.Render("/") + " " + l.filter.view(max(1, width-ansi.StringWidth(right)-16), true) + "  " + quiet.Render(fmt.Sprintf("%d match%s", count, plural(count, "", "es")))
 	case l.query() != "":
@@ -241,7 +248,7 @@ func plural(n int, one, many string) string {
 }
 
 func (m *Model) listNoun(n int) string {
-	nouns := [tabCount][2]string{{"endpoint", "endpoints"}, {"saved request", "saved requests"}, {"scenario", "scenarios"}, {"run", "runs"}, {"environment", "environments"}}
+	nouns := [tabCount][2]string{{"endpoint", "endpoints"}, {"scenario", "scenarios"}, {"run", "runs"}, {"environment", "environments"}}
 	noun := nouns[m.tab]
 	if m.tab == endpointsTab && m.schemas {
 		noun = [2]string{"schema", "schemas"}
@@ -271,8 +278,6 @@ func (m *Model) unfilteredCount() int {
 			n += len(s.Endpoints)
 		}
 		return n
-	case savedTab:
-		return len(m.data.cases)
 	case scenariosTab:
 		return len(m.data.scenarios)
 	case historyTab:
@@ -294,76 +299,353 @@ func matches(query string, fields ...string) bool {
 	return false
 }
 
-// endpointCache holds the filtered endpoint rows until the query, the method
-// filter, grouping or the specifications change. Filtering runs once per
-// keystroke, never once per frame.
+// epKind is what one row of the Endpoints list holds.
+type epKind int
+
+const (
+	// sourceRow names a source when there are several, and heads the saved
+	// requests that follow no endpoint.
+	sourceRow epKind = iota
+	tagRow
+	endpointRow
+	// caseRow is a saved request, listed under its endpoint.
+	caseRow
+)
+
+type epRow struct {
+	kind epKind
+	// text is a heading's name; where is a source heading's location.
+	text, where string
+	// match indexes matches: the endpoint, or a saved request's endpoint.
+	match int
+	// c indexes the saved requests in data.cases.
+	c int
+}
+
+// endpointCache holds the Endpoints rows until the find, the specifications
+// or the saved requests change. Filtering runs once per keystroke, never once
+// per frame.
 type endpointCache struct {
-	valid     bool
-	specGen   int
-	query     string
-	method    string
-	group     bool
-	matches   []project.EndpointMatch
-	rows      []int // index into matches, or -1 for a group heading
-	headings  map[int]string
+	valid   bool
+	specGen int
+	caseGen int
+	query   string
+	matches []project.EndpointMatch
+	rows    []epRow
+	// count is the endpoints listed, each once however many tags it has.
+	count int
+	// several is true when more than one source is listed.
+	several   bool
 	pathWidth int
+	// noted marks the endpoints the importer left notes about.
+	noted map[string]bool
+}
+
+var httpMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"}
+
+// splitVerb reads a find that starts with an HTTP method as that method and
+// whatever follows it: "delete" finds DELETE endpoints, "get pets" the GET
+// endpoints matching pets.
+func splitVerb(q string) (method, rest string) {
+	word, rest, _ := strings.Cut(q, " ")
+	for _, v := range httpMethods {
+		if strings.EqualFold(word, v) {
+			return v, strings.TrimSpace(rest)
+		}
+	}
+	return "", q
 }
 
 func (m *Model) endpoints() *endpointCache {
 	c := &m.epCache
 	q := m.lists[endpointsTab].query()
-	if c.valid && c.specGen == m.data.specGen && c.query == q && c.method == m.methodFilter && c.group == m.groupByTag {
+	if c.valid && c.specGen == m.data.specGen && c.caseGen == m.data.caseGen && c.query == q {
 		return c
 	}
-	*c = endpointCache{valid: true, specGen: m.data.specGen, query: q, method: m.methodFilter, group: m.groupByTag, headings: map[int]string{}}
-	c.matches = project.SearchEndpoints(m.data.specs, project.EndpointQuery{Query: q, Method: m.methodFilter, GroupByTag: m.groupByTag})
-	last := "\x00"
-	for i, match := range c.matches {
-		if m.groupByTag && match.Group != last {
-			c.headings[len(c.rows)] = match.Group
-			c.rows = append(c.rows, -1)
-			last = match.Group
+	noted := c.noted
+	if noted == nil || c.specGen != m.data.specGen {
+		noted = m.notedEndpoints()
+	}
+	*c = endpointCache{valid: true, specGen: m.data.specGen, caseGen: m.data.caseGen, query: q, noted: noted, several: len(m.data.specs) > 1}
+	method, text := splitVerb(q)
+	byEndpoint := map[string][]int{}
+	var loose []int
+	for i, saved := range m.data.cases {
+		if _, ok := m.data.endpoints[saved.Request.EndpointID]; ok {
+			byEndpoint[saved.Request.EndpointID] = append(byEndpoint[saved.Request.EndpointID], i)
+		} else {
+			loose = append(loose, i)
 		}
-		c.rows = append(c.rows, i)
-		c.pathWidth = max(c.pathWidth, ansi.StringWidth(match.Path))
+	}
+	seen := map[string]bool{}
+	for i := range m.data.specs {
+		s := m.data.specs[i]
+		tagged := hasTags(s)
+		found := project.SearchEndpoints([]project.Specification{s}, project.EndpointQuery{Query: text, Method: method, GroupByTag: tagged})
+		// A find also matches saved requests by name, listing their endpoint.
+		if text != "" {
+			listed := map[string]bool{}
+			for _, f := range found {
+				listed[f.ID] = true
+			}
+			for _, f := range project.SearchEndpoints([]project.Specification{s}, project.EndpointQuery{Method: method, GroupByTag: tagged}) {
+				for _, ci := range byEndpoint[f.ID] {
+					if !listed[f.ID] && matches(text, m.data.cases[ci].Name) {
+						found = append(found, f)
+						break
+					}
+				}
+			}
+			sort.SliceStable(found, func(a, b int) bool { return found[a].Group < found[b].Group })
+		}
+		if len(found) == 0 {
+			continue
+		}
+		if tagged {
+			sort.SliceStable(found, func(a, b int) bool { return found[a].Group != untagged && found[b].Group == untagged })
+		}
+		if c.several {
+			c.rows = append(c.rows, epRow{kind: sourceRow, text: m.moduleName(s.ModuleID), where: m.sourcePlace(s.Location)})
+		}
+		group := "\x00"
+		for _, f := range found {
+			if tagged && f.Group != group {
+				group = f.Group
+				name := group
+				if name == untagged {
+					name = "(no tag)"
+				}
+				c.rows = append(c.rows, epRow{kind: tagRow, text: name})
+			}
+			at := len(c.matches)
+			c.rows = append(c.rows, epRow{kind: endpointRow, match: at})
+			for _, ci := range byEndpoint[f.ID] {
+				if text == "" || matches(text, m.data.cases[ci].Name) {
+					c.rows = append(c.rows, epRow{kind: caseRow, match: at, c: ci})
+				}
+			}
+			c.matches = append(c.matches, f)
+			c.pathWidth = max(c.pathWidth, ansi.StringWidth(f.Path))
+			if !seen[f.ID] {
+				seen[f.ID] = true
+				c.count++
+			}
+		}
+	}
+	var shown []epRow
+	for _, ci := range loose {
+		saved := m.data.cases[ci]
+		verb, path := m.caseRoute(saved.Request)
+		if (method == "" || method == verb) && (text == "" || matches(text, saved.Name, path)) {
+			shown = append(shown, epRow{kind: caseRow, match: -1, c: ci})
+		}
+	}
+	if len(shown) > 0 {
+		c.rows = append(c.rows, epRow{kind: sourceRow, text: "Without an endpoint"})
+		c.rows = append(c.rows, shown...)
 	}
 	return c
 }
 
-func (m *Model) selectedEndpoint() (project.EndpointMatch, bool) {
+// untagged is the group SearchEndpoints puts endpoints without a tag in.
+const untagged = "Untagged"
+
+// hasTags is true when any endpoint of s has a tag, so its list is grouped.
+func hasTags(s project.Specification) bool {
+	for _, e := range s.Endpoints {
+		switch tags := e.Operation["tags"].(type) {
+		case []any:
+			if len(tags) > 0 {
+				return true
+			}
+		case []string:
+			if len(tags) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sourcePlace shows where a source came from: a URL without its scheme, or
+// a file relative to the project when it is inside it.
+func (m *Model) sourcePlace(location string) string {
+	if strings.Contains(location, "://") {
+		return shortURL(location)
+	}
+	if rel, err := filepath.Rel(m.root, location); err == nil && !strings.HasPrefix(rel, "..") {
+		return filepath.ToSlash(rel)
+	}
+	return filepath.Base(location)
+}
+
+// notedEndpoints marks every endpoint the importer left a note about, other
+// than the note every source carries.
+func (m *Model) notedEndpoints() map[string]bool {
+	out := map[string]bool{}
+	for _, s := range m.data.specs {
+		var notes []string
+		for _, d := range s.Diagnostics {
+			if d != inspectionNote {
+				notes = append(notes, d)
+			}
+		}
+		if len(notes) == 0 {
+			continue
+		}
+		for _, e := range s.Endpoints {
+			if len(endpointNotes(notes, e)) > 0 {
+				out[e.ID] = true
+			}
+		}
+	}
+	return out
+}
+
+// endpointNotes keeps the importer notes about one endpoint.
+func endpointNotes(diagnostics []string, e project.Endpoint) []string {
+	var out []string
+	for _, d := range relevantNotes(diagnostics, "/paths/"+e.Path+"/"+strings.ToLower(e.Method)+"/", "operation: "+e.Path+" "+e.Method) {
+		if d != inspectionNote {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func (m *Model) selectedRow() (epRow, bool) {
+	if m.schemas {
+		return epRow{}, false
+	}
 	c := m.endpoints()
 	l := m.lists[endpointsTab]
-	if l.cursor < 0 || l.cursor >= len(c.rows) || c.rows[l.cursor] < 0 {
+	if l.cursor < 0 || l.cursor >= len(c.rows) {
+		return epRow{}, false
+	}
+	return c.rows[l.cursor], true
+}
+
+func (m *Model) selectedEndpoint() (project.EndpointMatch, bool) {
+	r, ok := m.selectedRow()
+	if !ok || r.kind != endpointRow {
 		return project.EndpointMatch{}, false
 	}
-	return c.matches[c.rows[l.cursor]], true
+	return m.epCache.matches[r.match], true
+}
+
+// selectedCase is the saved request selected under its endpoint.
+func (m *Model) selectedCase() (project.CaseResource, bool) {
+	r, ok := m.selectedRow()
+	if !ok || r.kind != caseRow {
+		return project.CaseResource{}, false
+	}
+	return m.data.cases[r.c], true
+}
+
+// selectCase moves the cursor to a saved request's row.
+func (m *Model) selectCase(id string) {
+	m.schemas = false
+	for i, r := range m.endpoints().rows {
+		if r.kind == caseRow && m.data.cases[r.c].ID == id {
+			m.lists[endpointsTab].cursor = i
+			return
+		}
+	}
 }
 
 func (m *Model) endpointSource() source {
 	c := m.endpoints()
-	src := source{n: len(c.rows), header: func(i int) bool { return c.rows[i] < 0 }}
+	src := source{n: len(c.rows), header: func(i int) bool { return c.rows[i].kind == sourceRow || c.rows[i].kind == tagRow }}
 	src.render = func(i, width int, selected bool) string {
-		if c.rows[i] < 0 {
-			return row([]span{sp(c.headings[i], bold)}, width, false)
+		r := c.rows[i]
+		switch r.kind {
+		case sourceRow:
+			spans := []span{sp(r.text, bold)}
+			if r.where != "" {
+				spans = append(spans, plain("  "), sp(r.where, quiet))
+			}
+			return row(spans, width, false)
+		case tagRow:
+			if c.several {
+				return row([]span{sp("  "+r.text, quiet)}, width, false)
+			}
+			return row([]span{sp(r.text, bold)}, width, false)
+		case caseRow:
+			return m.caseRow(m.data.cases[r.c], r.match < 0, width, selected)
 		}
-		e := c.matches[c.rows[i]]
+		e := c.matches[r.match]
 		pathWidth := min(c.pathWidth, max(12, width*55/100))
-		path := e.Path
-		if ansi.StringWidth(path) > pathWidth {
-			path = ansi.Truncate(path, pathWidth, "…")
+		path := middle(e.Path, pathWidth)
+		verb, pathStyle, summary := methodStyle(e.Method), lipglossPlain, []span{sp(e.Summary, quiet)}
+		if deprecated, _ := e.Operation["deprecated"].(bool); deprecated {
+			verb, pathStyle = verb.Faint(true), faint
+			summary = []span{sp("deprecated · "+e.Summary, faint.Strikethrough(true))}
+		} else if c.noted[e.ID] {
+			summary = []span{sp("▲ "+e.Summary, warnStyle)}
 		}
-		spans := []span{sp(pad(e.Method, 7), methodStyle(e.Method)), plain(" ")}
-		spans = append(spans, pathSpans(path)...)
-		spans = append(spans, plain(strings.Repeat(" ", pathWidth-ansi.StringWidth(path)+2)), sp(e.Summary, quiet))
-		return row(spans, width, selected)
+		spans := []span{sp(pad(e.Method, 7), verb), plain(" ")}
+		spans = append(spans, styledPathSpans(path, pathStyle)...)
+		spans = append(spans, plain(strings.Repeat(" ", pathWidth-ansi.StringWidth(path)+2)))
+		return row(append(spans, summary...), width, selected)
 	}
 	switch {
-	case len(m.data.specs) == 0:
+	case len(m.data.specs) == 0 && len(m.data.cases) == 0:
 		src.empty = m.noEndpoints()
+	case m.lists[endpointsTab].query() != "":
+		src.empty = []string{"No endpoints match “" + m.lists[endpointsTab].query() + "”.", quiet.Render(fmt.Sprintf("esc clears the find and shows all %d.", m.unfilteredCount()))}
 	default:
 		src.empty = m.noMatch()
 	}
 	return src
+}
+
+// caseRow is a saved request under its endpoint, indented past the method
+// column, with its last result at the right edge. One that follows no
+// endpoint shows its own method instead.
+func (m *Model) caseRow(c project.CaseResource, loose bool, width int, selected bool) string {
+	tag, tagStyle := m.lastResult(c.ID)
+	if d := m.drafts["case:"+c.ID]; d != nil && d.dirty() {
+		tag, tagStyle = "● unsaved", warnStyle
+	}
+	lead := []span{plain(strings.Repeat(" ", 10))}
+	if loose {
+		verb, _ := m.caseRoute(c.Request)
+		lead = []span{sp(pad(verb, 7), methodStyle(verb)), plain(" ")}
+	}
+	used := 0
+	for _, s := range lead {
+		used += ansi.StringWidth(s.text)
+	}
+	room := width - used - ansi.StringWidth(tag) - 3
+	name := clip(c.Name, max(1, room))
+	fill := max(2, width-used-ansi.StringWidth(name)-ansi.StringWidth(tag)-1)
+	return row(append(lead, plain(name), plain(strings.Repeat(" ", fill)), sp(tag, tagStyle)), width, selected)
+}
+
+// lastResult is how a saved request last went: ✓ and when, ✕ and the checks
+// that failed, or not run.
+func (m *Model) lastResult(id string) (string, lipglossStyle) {
+	r, ok := m.data.caseRuns[id]
+	switch {
+	case !ok:
+		return "not run", quiet
+	case failedChecks(r.Response.Checks) > 0:
+		n := failedChecks(r.Response.Checks)
+		return fmt.Sprintf("✕ %d check%s", n, plural(n, "", "s")), badStyle
+	case r.Outcome == "failed":
+		return "✕ failed", badStyle
+	}
+	return "✓ " + ago(r.StartedAt, m.clock()), okStyle
+}
+
+func failedChecks(checks []project.CheckResult) int {
+	n := 0
+	for _, c := range checks {
+		if c.Outcome == "failed" {
+			n++
+		}
+	}
+	return n
 }
 
 // noEndpoints is Endpoints before any spec is imported: one action, import,
@@ -382,22 +664,23 @@ func (m *Model) noMatch() []string {
 	if q := m.lists[m.tab].query(); q != "" {
 		return []string{"Nothing matches “" + q + "”.", "", hint("esc", "clear the filter")}
 	}
-	if m.tab == endpointsTab && m.methodFilter != "" {
-		return []string{"No " + m.methodFilter + " endpoints.", "", hint(m.keyName(actMethod), "show another method")}
-	}
 	return []string{"Nothing here yet."}
 }
 
-func pathSpans(path string) []span {
+// styledPathSpans sets a path in base with its template parameters in the
+// accent colour.
+func styledPathSpans(path string, base lipglossStyle) []span {
 	locs := pathParam.FindAllStringIndex(path, -1)
 	var out []span
 	last := 0
 	for _, loc := range locs {
-		out = append(out, plain(path[last:loc[0]]), sp(path[loc[0]:loc[1]], accent))
+		out = append(out, sp(path[last:loc[0]], base), sp(path[loc[0]:loc[1]], accent))
 		last = loc[1]
 	}
-	return append(out, plain(path[last:]))
+	return append(out, sp(path[last:], base))
 }
+
+func pathSpans(path string) []span { return styledPathSpans(path, lipglossPlain) }
 
 type schemaRow struct {
 	spec   *project.Specification
@@ -441,36 +724,6 @@ func (m *Model) schemaSource() source {
 		src.empty = []string{"No API imported yet.", "", hint(m.keyName(actImport), "import an OpenAPI file or a Swagger URL")}
 	} else if m.lists[endpointsTab].query() != "" {
 		src.empty = m.noMatch()
-	}
-	return src
-}
-
-func (m *Model) filteredCases() []project.CaseResource {
-	q := m.lists[savedTab].query()
-	var out []project.CaseResource
-	for _, c := range m.data.cases {
-		if matches(q, c.Name, c.Request.URL, c.Request.Method) {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-func (m *Model) caseSource() source {
-	items := m.filteredCases()
-	src := source{n: len(items), header: noHeaders}
-	src.render = func(i, width int, selected bool) string {
-		c := items[i]
-		method, path := m.caseRoute(c.Request)
-		spans := []span{sp(pad(method, 7), methodStyle(method)), plain(" "), sp(c.Name, bold), plain("  "), sp(path, quiet)}
-		if d := m.drafts["case:"+c.ID]; d != nil && d.dirty() {
-			spans = append(spans[:4], append([]span{sp("edited  ", warnStyle)}, spans[4:]...)...)
-		}
-		return row(spans, width, selected)
-	}
-	src.empty = m.noMatch()
-	if len(m.data.cases) == 0 {
-		src.empty = []string{"No saved requests yet.", "", "Open an endpoint, fill it in, then press " + accentBold.Render(m.keyName(actSave)) + " to keep it here."}
 	}
 	return src
 }
@@ -643,15 +896,6 @@ func (m *Model) envSource() source {
 		src.empty = []string{"No environments.", "", hint(m.keyName(actNewEnv), "create one")}
 	}
 	return src
-}
-
-func (m *Model) selectedCase() (project.CaseResource, bool) {
-	items := m.filteredCases()
-	l := m.lists[savedTab]
-	if len(items) == 0 {
-		return project.CaseResource{}, false
-	}
-	return items[min(l.cursor, len(items)-1)], true
 }
 
 func (m *Model) selectedScenario() (project.ScenarioResource, bool) {

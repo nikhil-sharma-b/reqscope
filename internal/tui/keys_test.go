@@ -68,8 +68,6 @@ func TestPlacesAndQuit(t *testing.T) {
 	wantScreen(t, m, "No scenarios yet")
 	goTo(m, "environments")
 	wantScreen(t, m, "3 environments", "local", "staging", "production")
-	goTo(m, "saved requests")
-	wantScreen(t, m, "No saved requests yet")
 	press(m, "1")
 	wantScreen(t, m, "No endpoints yet")
 	if cmd := send(m, "esc"); cmd != nil {

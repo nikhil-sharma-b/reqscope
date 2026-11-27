@@ -103,7 +103,7 @@ func TestImportRejectsChangedSourceAfterPreview(t *testing.T) {
 	wantScreen(t, m, "integer")
 }
 
-func TestEndpointFilterMethodAndGrouping(t *testing.T) {
+func TestEndpointFindAndTagGroups(t *testing.T) {
 	root := t.TempDir()
 	project.Init(root, "Search", false)
 	file := filepath.Join(t.TempDir(), "api.yaml")
@@ -112,23 +112,26 @@ func TestEndpointFilterMethodAndGrouping(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newModel(t, root, 80, 24)
-	press(m, "/", "p", "t")
-	wantScreen(t, m, "/ pt", "/pets")
-	press(m, "enter", "j", "enter")
-	wantScreen(t, m, "‹ Endpoints", "POST /pets")
-	press(m, "esc", "esc", "/", "x", "y", "z")
-	wantScreen(t, m, "Nothing matches")
-	press(m, "esc")
-	wantScreen(t, m, "3 endpoints")
-	press(m, "m")
-	wantScreen(t, m, "GET only", "/stores")
-	rejectScreen(t, m, "POST")
-	press(m, "m", "m", "m", "m", "m", "m", "m", "t")
-	wantScreen(t, m, "by tag", "Untagged", "pets")
+	// A spec with tags is grouped by them, untagged endpoints last.
+	wantScreen(t, m, "Endpoints 3", "pets", "(no tag)")
 	if n := strings.Count(screen(m), "List pets"); n != 1 {
 		t.Fatalf("an endpoint tagged twice with one tag listed %d times:\n%s", n, screen(m))
 	}
-	press(m, "v")
+	press(m, "/", "p", "t")
+	wantScreen(t, m, "/ pt", "/pets")
+	press(m, "enter")
+	moveTo(t, m, "Create pet")
+	press(m, "enter")
+	wantScreen(t, m, "‹ Endpoints", "POST /pets")
+	press(m, "esc", "esc", "/", "x", "y", "z")
+	wantScreen(t, m, "No endpoints match")
+	press(m, "esc")
+	wantScreen(t, m, "Endpoints 3")
+	press(m, "/")
+	typeText(m, "GET")
+	wantScreen(t, m, "Endpoints 2 of 3", "/stores")
+	rejectScreen(t, m, "POST")
+	press(m, "esc", "v")
 	wantScreen(t, m, "# From", "api.yaml", "Contract inspection only")
 }
 

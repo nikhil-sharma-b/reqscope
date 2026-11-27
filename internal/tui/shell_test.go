@@ -60,13 +60,14 @@ func TestHeaderNamesProjectPlacesAndDestination(t *testing.T) {
 	if m.tab != scenariosTab {
 		t.Fatalf("3 went to %v", m.tab)
 	}
-	// Saved requests and environments are reached from the command menu.
+	// Environments are reached from the command menu; saved requests sit
+	// under their endpoints.
 	keyPress(m, ":")
-	for _, r := range "saved requests" {
+	for _, r := range "environments" {
 		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
 	keyPress(m, "enter")
-	if m.tab != savedTab {
+	if m.tab != envTab {
 		t.Fatalf("command menu went to %v", m.tab)
 	}
 }
@@ -136,7 +137,7 @@ func TestTabSwitchesPanesAndTitleNamesTheOther(t *testing.T) {
 	}
 	keyPress(m, "tab")
 	top = topEdges(m)
-	mustContain(t, top, "Preview", "tab › Endpoints")
+	mustContain(t, top, "POST /pets", "tab › Endpoints")
 	if strings.Count(top, "╭") != 1 {
 		t.Fatalf("narrow screen shows two panes: %q", top)
 	}
@@ -145,7 +146,8 @@ func TestTabSwitchesPanesAndTitleNamesTheOther(t *testing.T) {
 func TestScrolledPaneShowsRangeAndTrack(t *testing.T) {
 	m := fixture(t, 60)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
-	mustContain(t, plainScreen(m), " of 60", "┃")
+	// The tag heading is a row too.
+	mustContain(t, plainScreen(m), " of 61", "┃")
 }
 
 func TestOldKeysAreGone(t *testing.T) {

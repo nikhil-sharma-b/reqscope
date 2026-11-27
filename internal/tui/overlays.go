@@ -23,7 +23,7 @@ const (
 // goToNames are the Go to rows, named for where they go.
 var goToNames = map[action]string{
 	actTab1: tabNames[endpointsTab], actTab4: tabNames[historyTab], actTab3: tabNames[scenariosTab],
-	actTab2: "Saved requests", actTab5: tabNames[envTab],
+	actTab5: tabNames[envTab],
 }
 
 // command is one row of the command menu.

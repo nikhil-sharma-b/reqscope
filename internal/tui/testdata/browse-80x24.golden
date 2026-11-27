@@ -1,7 +1,7 @@
  Petstore  1 Endpoints  2  3          ● staging https://staging.petstore.dev/v2
 ────────────────────────────────────────────────────────────────────────────────
 ╭─ Endpoints 3  tab › Preview ─────────────────────────────────────────────────╮
-│  3 endpoints                                                                 │
+│  pets                                                                        │
 │ ▌GET     /pets          List all pets                                        │
 │  POST    /pets          Add a pet to the store                               │
 │  PUT     /pets/{petId}  Find a pet by ID                                     │

@@ -42,10 +42,10 @@ var scopeNames = map[scope]string{
 
 const (
 	actQuit, actHelp, actPalette, actEnvironment                     action = "quit", "help", "commands", "environment"
-	actTab1, actTab2, actTab3, actTab4, actTab5                      action = "endpoints", "saved", "scenarios", "history", "environments"
+	actTab1, actTab3, actTab4, actTab5                               action = "endpoints", "scenarios", "history", "environments"
 	actUp, actDown, actTop, actBottom, actPageDown, actPageUp        action = "up", "down", "top", "bottom", "page-down", "page-up"
 	actFocus, actFilter, actOpen                                     action = "switch-pane", "filter", "open"
-	actNewRequest, actImport, actMethod, actGroup, actSchemas        action = "new-request", "import", "method-filter", "group-by-tag", "schemas"
+	actNewRequest, actImport, actSchemas                             action = "new-request", "import", "schemas"
 	actContract, actRefreshSource                                    action = "view-contract", "refresh-source"
 	actRunCase, actDuplicateCase, actDeleteCase, actEditCase         action = "run-case", "duplicate-case", "delete-case", "edit-case"
 	actRunScenario, actNewScenario, actDeleteScenario                action = "run-scenario", "new-scenario", "delete-scenario"
@@ -81,7 +81,6 @@ func actionTable() []actionDef {
 		{actTab1, "", "Go to endpoints", []string{"1"}, g, 0},
 		{actTab4, "", "Go to history", []string{"2"}, g, 0},
 		{actTab3, "", "Go to scenarios", []string{"3"}, g, 0},
-		{actTab2, "", "Go to saved requests", nil, g, 0},
 		{actTab5, "", "Go to environments", nil, g, 0},
 
 		{actUp, "", "Move up", []string{"k", "up"}, n, 0},
@@ -98,15 +97,13 @@ func actionTable() []actionDef {
 		{actImport, "import", "Import an OpenAPI file or Swagger URL", []string{"i"}, []scope{scopeEndpoints}, 4},
 		{actContract, "contract", "View the full contract of the selection", []string{"v"}, []scope{scopeEndpoints}, 5},
 		{actNewRequest, "new", "Start a blank request", []string{"n"}, []scope{scopeEndpoints, scopeSaved}, 6},
-		{actMethod, "method", "Show one HTTP method at a time", []string{"m"}, []scope{scopeEndpoints}, 7},
-		{actGroup, "group", "Group endpoints by tag", []string{"t"}, []scope{scopeEndpoints}, 8},
 		{actSchemas, "schemas", "Switch between endpoints and schemas", []string{"s"}, []scope{scopeEndpoints}, 9},
 		{actRefreshSource, "refresh", "Re-read the API source and review the changes", []string{"R"}, []scope{scopeEndpoints}, 0},
 
-		{actRunCase, "run", "Send the saved request", []string{"r"}, []scope{scopeSaved}, 2},
-		{actEditCase, "details", "Edit the name, checks and comparison rules", []string{"E"}, []scope{scopeSaved}, 4},
-		{actDuplicateCase, "copy", "Duplicate the saved request", []string{"c"}, []scope{scopeSaved}, 5},
-		{actDeleteCase, "delete", "Delete the saved request", []string{"d"}, []scope{scopeSaved}, 7},
+		{actRunCase, "run", "Send the saved request as saved", []string{"s"}, []scope{scopeSaved}, 2},
+		{actEditCase, "details", "Edit the name, checks and comparison rules", []string{"E"}, []scope{scopeSaved}, 0},
+		{actDuplicateCase, "copy", "Duplicate the saved request", []string{"c"}, []scope{scopeSaved}, 0},
+		{actDeleteCase, "delete", "Delete the saved request", []string{"d"}, []scope{scopeSaved}, 0},
 
 		{actRunScenario, "run", "Run the scenario", []string{"r"}, []scope{scopeScenarios}, 2},
 		{actNewScenario, "new", "Create a scenario", []string{"n"}, []scope{scopeScenarios}, 4},
@@ -161,6 +158,7 @@ func actionTable() []actionDef {
 }
 
 // contexts lists the scopes live on each screen, most specific first.
+// "saved" is Endpoints with a saved request selected under its endpoint.
 var contexts = map[string][]scope{
 	"endpoints":    {scopeEndpoints, scopeBrowse, scopeNav, scopeGlobal},
 	"saved":        {scopeSaved, scopeBrowse, scopeNav, scopeGlobal},
@@ -278,9 +276,12 @@ func newKeymap(c KeyConfig) (*keymap, error) {
 	return k, nil
 }
 
-// retiredActions were removed with the key menu and pane keys; a keys.yaml
-// that still binds them loads with a note instead of failing.
-var retiredActions = map[string]bool{"zoom": true, "pane-left": true, "pane-right": true, "next-tab": true, "previous-tab": true}
+// retiredActions were removed with the key menu, the pane keys, the Saved
+// place, and the method and tag keys that typing a verb and grouping by tag
+// replaced; a keys.yaml that still binds them loads with a note instead of
+// failing.
+var retiredActions = map[string]bool{"zoom": true, "pane-left": true, "pane-right": true, "next-tab": true, "previous-tab": true,
+	"saved": true, "method-filter": true, "group-by-tag": true}
 
 func validKey(s string) bool {
 	if utf8.RuneCountInString(s) == 1 {

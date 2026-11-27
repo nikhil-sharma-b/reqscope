@@ -20,7 +20,6 @@ func editorWorkspace(t *testing.T, body string) (string, project.CaseResource, *
 	}
 	c := saveCase(t, root, "Editor case", project.RequestDraft{Module: "api", Method: "POST", URL: "/", BodyType: "json", Body: body})
 	m := newCredentialModel(t, root, vault)
-	goTo(m, "saved requests")
 	press(m, "enter")
 	return root, c, vault, m
 }
@@ -114,7 +113,6 @@ func TestSavedRequestDetailsValidateChecks(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "invalid.yaml"), []byte(invalid), 0600)
 	os.WriteFile(filepath.Join(dir, "valid.yaml"), []byte(valid), 0600)
 	m := newModel(t, root)
-	goTo(m, "saved requests")
 	editorScript(t, `cp "`+filepath.Join(dir, "invalid.yaml")+`" "$1"`)
 	runEditor(t, m, send(m, "E"))
 	wantScreen(t, m, "Not saved")

@@ -47,6 +47,7 @@ func fixture(t testing.TB, endpoints int) *Model {
 	m.data.specs = []project.Specification{spec}
 	m.data.specGen++
 	m.indexModules()
+	m.clampLists()
 	return m
 }
 
@@ -248,7 +249,7 @@ func TestPreviewTakesFocusAndScrolls(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
 	screen := func() string { return ansi.Strip(m.View().Content) }
 	keyPress(m, "tab")
-	if !strings.Contains(screen(), "1–19 of 31") {
+	if !strings.Contains(screen(), "1–19 of 29") {
 		t.Fatalf("a short window should hide part of the preview:\n%s", screen())
 	}
 	first := screen()
@@ -267,7 +268,7 @@ func TestPreviewTakesFocusAndScrolls(t *testing.T) {
 	// Narrow windows show the preview on its own.
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	keyPress(m, "tab")
-	if s := screen(); strings.Contains(s, "╭─ Endpoints") || !strings.Contains(s, "POST  /pets") {
+	if s := screen(); strings.Contains(s, "╭─ Endpoints") || !strings.Contains(s, "POST /pets  tab › Endpoints") {
 		t.Fatalf("narrow preview should replace the list:\n%s", s)
 	}
 	keyPress(m, "tab")
