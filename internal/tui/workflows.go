@@ -249,10 +249,7 @@ func (m *Model) runScenario(s project.ScenarioResource) tea.Cmd {
 		return nil
 	}
 	if m.data.activeEnv == "" {
-		m.modal = m.envPicker()
-		if p, ok := m.modal.(*pickerModal); ok {
-			p.note = "Choose where the scenario sends requests, then press " + m.keyName(actRunScenario) + " again."
-		}
+		m.modal = m.envPicker("Choose where the scenario sends requests, then press " + m.keyName(actRunScenario) + " again.")
 		return nil
 	}
 	run, err := project.SnapshotScenario(m.root, s.ID)

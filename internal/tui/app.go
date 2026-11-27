@@ -435,9 +435,9 @@ func (m *Model) do(id action) tea.Cmd {
 	case actHelp:
 		m.modal = m.helpModal()
 	case actPalette:
-		m.modal = m.paletteModal()
+		m.modal = m.commandMenu()
 	case actEnvironment:
-		m.modal = m.envPicker()
+		m.modal = m.envPicker("")
 	case actTab1, actTab2, actTab3, actTab4, actTab5:
 		m.switchTab(map[action]tabID{actTab1: endpointsTab, actTab2: savedTab, actTab3: scenariosTab, actTab4: historyTab, actTab5: envTab}[id])
 	case actFocus:
@@ -987,7 +987,7 @@ func (m *Model) overlay(base []string, width, height int) []string {
 	}
 	boxWidth := ansi.StringWidth(box[0])
 	x := max(0, (width-boxWidth)/2)
-	y := max(0, (height-len(box))/3)
+	y := max(0, (height-len(box))/2)
 	if c, ok := m.modal.(*confirmModal); ok && c.private {
 		base = block(nil, width, len(base))
 	}

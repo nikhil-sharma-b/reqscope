@@ -1,7 +1,10 @@
 package tui
 
 import (
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // A Choice list is how the person picks between outcomes: ↑↓ move, enter
@@ -14,6 +17,12 @@ type choiceOption struct {
 	consequence string
 	// description is a second, muted line under the label.
 	description string
+	// tag follows the label, muted; meta sits on the right, muted.
+	tag, meta string
+	// danger draws the label in the danger colour, as production is.
+	danger bool
+	// gap sets the option apart from those above it with a blank line.
+	gap         bool
 	destructive bool
 	// run is what picking the option does; nil just closes the list.
 	run func(m *Model) tea.Cmd
@@ -31,6 +40,9 @@ type choiceModal struct {
 	// quit marks the question q asks over unsaved edits, which stays
 	// answerable on the too-small screen.
 	quit bool
+	// enterLabel and escLabel word the keys line; choose and cancel by
+	// default.
+	enterLabel, escLabel string
 }
 
 // open selects the first safe option and returns the list ready to show.
@@ -81,17 +93,43 @@ func (c *choiceModal) content(m *Model, width, height int) (string, []string, []
 	for i, o := range c.options {
 		selected := i == c.cursor
 		gutter, style := "  ", lipglossPlain
+		if o.danger {
+			style = badStyle
+		}
 		if selected {
-			gutter, style = "› ", bold
+			gutter, style = "› ", style.Bold(true)
+		}
+		if o.gap {
+			body = append(body, "")
 		}
 		spans := []span{sp(gutter, accent), sp(o.label, style)}
+		if o.tag != "" {
+			spans = append(spans, sp(o.tag, quiet))
+		}
 		if o.destructive && o.consequence != "" {
 			spans = append(spans, plain(" — "), sp(o.consequence, warnStyle))
+		}
+		if o.meta != "" {
+			used := 0
+			for _, s := range spans {
+				used += ansi.StringWidth(s.text)
+			}
+			if room := width - used - 2; room >= 8 {
+				meta := middle(o.meta, room)
+				spans = append(spans, plain(strings.Repeat(" ", width-used-ansi.StringWidth(meta))), sp(meta, quiet))
+			}
 		}
 		body = append(body, row(spans, width, selected))
 		if o.description != "" {
 			body = append(body, "  "+quiet.Render(clip(o.description, width-2)))
 		}
 	}
-	return c.title, body, []string{hint("enter", "choose"), hint("↑↓", "move"), hint("esc", "cancel")}
+	enter, esc := c.enterLabel, c.escLabel
+	if enter == "" {
+		enter = "choose"
+	}
+	if esc == "" {
+		esc = "cancel"
+	}
+	return c.title, body, []string{hint("enter", enter), hint("↑↓", "move"), hint("esc", esc)}
 }

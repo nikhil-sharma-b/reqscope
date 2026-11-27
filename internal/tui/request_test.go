@@ -66,7 +66,7 @@ func TestProductionSendAsksFirstAndHidesTheDraft(t *testing.T) {
 	press(m, "e")
 	moveTo(t, m, "production")
 	press(m, "enter")
-	wantScreen(t, m, "Requests now go to production")
+	wantScreen(t, m, "Now sending to production")
 	press(m, "n")
 	typeText(m, "/?token=ordinary")
 	press(m, "enter", "s")

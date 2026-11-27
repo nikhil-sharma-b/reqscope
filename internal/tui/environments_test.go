@@ -33,7 +33,7 @@ func TestEnvironmentEditSelectAndAllowCLI(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 	press(m, "u")
-	wantScreen(t, m, "Requests now go to staging", "● staging")
+	wantScreen(t, m, "Now sending to staging", "● staging")
 	press(m, "a")
 	wantScreen(t, m, "Allow the CLI to use staging?", "Exact origins", "https://staging.example.com")
 	press(m, "esc")

@@ -1159,10 +1159,7 @@ func (m *Model) send() tea.Cmd {
 		}
 	}
 	if m.data.activeEnv == "" {
-		m.modal = m.envPicker()
-		if p, ok := m.modal.(*pickerModal); ok {
-			p.note = "Choose where to send requests, then press " + m.keyName(actSend) + " again."
-		}
+		m.modal = m.envPicker("Choose where to send requests, then press " + m.keyName(actSend) + " again.")
 		return nil
 	}
 	request := project.CloneDraft(d.request)

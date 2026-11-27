@@ -176,10 +176,10 @@ func editorScript(t *testing.T, body string) {
 func ansiWidth(s string) int { return ansi.StringWidth(s) }
 
 // selected reports whether the highlighted row contains text; the cursor
-// bar survives styling being stripped.
+// bar, or a Choice list's › gutter, survives styling being stripped.
 func selected(m *tui.Model, text string) bool {
 	for _, line := range strings.Split(screen(m), "\n") {
-		if strings.Contains(line, "▌") && strings.Contains(line, text) {
+		if (strings.Contains(line, "▌") || strings.Contains(line, "│ › ")) && strings.Contains(line, text) {
 			return true
 		}
 	}

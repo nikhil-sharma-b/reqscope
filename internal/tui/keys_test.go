@@ -42,7 +42,7 @@ func TestRemappedKeysDriveFooterHelpAndCommands(t *testing.T) {
 	wantScreen(t, m, "K all keys")
 	rejectScreen(t, m, "? all keys", "e environment")
 	press(m, "K")
-	wantScreen(t, m, "Keys", "Show the keys for this screen")
+	wantScreen(t, m, "Keys · Endpoints", "Keys for this screen")
 	press(m, "esc", "?")
 	wantScreen(t, m, "? does nothing here")
 	press(m, ":")
@@ -51,7 +51,7 @@ func TestRemappedKeysDriveFooterHelpAndCommands(t *testing.T) {
 	wantScreen(t, m, "Project files are valid")
 	// An unbound action still runs from the command search.
 	press(m, ":")
-	typeText(m, "switch environment")
+	typeText(m, "choose environment")
 	press(m, "enter")
 	wantScreen(t, m, "Send requests to", "staging")
 }

@@ -75,9 +75,9 @@ func actionTable() []actionDef {
 	g, n, b := []scope{scopeGlobal}, []scope{scopeNav}, []scope{scopeBrowse}
 	return []actionDef{
 		{actQuit, "quit", "Quit", []string{"q"}, g, 0},
-		{actHelp, "keys", "Show the keys for this screen", []string{"?"}, g, 99},
-		{actPalette, "commands", "Search every command", []string{":", "ctrl+p"}, g, 98},
-		{actEnvironment, "environment", "Switch environment", []string{"e"}, g, 3},
+		{actHelp, "keys", "Keys for this screen", []string{"?"}, g, 99},
+		{actPalette, "commands", "Open the command menu", []string{":", "ctrl+p"}, g, 98},
+		{actEnvironment, "environment", "Choose environment…", []string{"e"}, g, 3},
 		{actTab1, "", "Go to endpoints", []string{"1"}, g, 0},
 		{actTab4, "", "Go to history", []string{"2"}, g, 0},
 		{actTab3, "", "Go to scenarios", []string{"3"}, g, 0},
@@ -145,15 +145,17 @@ func actionTable() []actionDef {
 		{actRenameProject, "", "Rename the project", nil, []scope{scopeCommand}, 0},
 		{actValidateProject, "", "Check the project files", nil, []scope{scopeCommand}, 0},
 		{actReloadProject, "", "Reload the project files", nil, []scope{scopeCommand}, 0},
-		{actEditContract, "", "Add or change an endpoint or schema in the contract", nil, []scope{scopeCommand}, 0},
-		{actExportContract, "", "Copy the contract documents to the clipboard", nil, []scope{scopeCommand}, 0},
-		{actCompareIDs, "", "Compare two runs by ID", nil, []scope{scopeCommand}, 0},
-		{actRetention, "", "Choose how much history to keep", nil, []scope{scopeCommand}, 0},
-		{actPrune, "", "Remove unpinned runs beyond the history limits", nil, []scope{scopeCommand}, 0},
-		{actAttachRun, "", "Attach the selected run to the open saved request", nil, []scope{scopeCommand}, 0},
-		{actReloadCase, "", "Discard edits and reload the saved request", nil, []scope{scopeCommand}, 0},
-		{actSaveAsNew, "", "Save the request as a new saved request", nil, []scope{scopeCommand}, 0},
-		{actClearRequest, "", "Clear the request", nil, []scope{scopeCommand}, 0},
+		// Keyless commands that belong to a screen name it after
+		// scopeCommand, so the command menu lists them there.
+		{actEditContract, "", "Add or change an endpoint or schema in the contract", nil, []scope{scopeCommand, scopeEndpoints}, 0},
+		{actExportContract, "", "Copy the contract documents to the clipboard", nil, []scope{scopeCommand, scopeEndpoints}, 0},
+		{actCompareIDs, "", "Compare two runs by ID", nil, []scope{scopeCommand, scopeHistory}, 0},
+		{actRetention, "", "Choose how much history to keep", nil, []scope{scopeCommand, scopeHistory}, 0},
+		{actPrune, "", "Remove unpinned runs beyond the history limits", nil, []scope{scopeCommand, scopeHistory}, 0},
+		{actAttachRun, "", "Attach the selected run to the open saved request", nil, []scope{scopeCommand, scopeHistory}, 0},
+		{actReloadCase, "", "Discard edits and reload the saved request", nil, []scope{scopeCommand, scopeRequest}, 0},
+		{actSaveAsNew, "", "Save the request as a new saved request", nil, []scope{scopeCommand, scopeRequest}, 0},
+		{actClearRequest, "", "Clear the request", nil, []scope{scopeCommand, scopeRequest}, 0},
 		{actCancel, "", "Cancel the running request or scenario", nil, []scope{scopeCommand}, 0},
 	}
 }

@@ -58,11 +58,11 @@ func (m *Model) useEnv(e project.Resource) {
 	}
 	m.data.activeEnv = e.ID
 	m.sync()
-	if e.Classification == "production" {
-		m.say("Requests now go to " + e.Name + ". Each send asks first.")
-	} else {
-		m.ok("Requests now go to " + e.Name)
+	msg := "Now sending to " + e.Name
+	if k := m.keys.key(actEnvironment); k != "" {
+		msg += " · " + k + " to switch back"
 	}
+	m.ok(msg)
 }
 
 func (m *Model) authorize(e project.Resource) {
