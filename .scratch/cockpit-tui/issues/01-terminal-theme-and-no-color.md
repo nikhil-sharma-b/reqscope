@@ -6,14 +6,14 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Each Theme token (bg, text, muted, faint, line, accent, onAccent, ok, warn, danger, info, selection) resolves to an ANSI slot or SGR attribute as tabled on 01 Foundations; the default is the terminal's own 16-colour palette and truecolour is never assumed
-- [ ] A personal theme file in the user config directory (never in the project) selects `terminal` or a named theme with `base: terminal` and per-token overrides; unset tokens keep their slot; a missing file means the terminal palette
-- [ ] A custom colour uses a 256-colour index only when the terminal reports 256-colour support; otherwise its slot is used
-- [ ] A theme file that cannot be read falls back to the terminal palette and says which file and what is wrong, as a warn message
-- [ ] With NO_COLOR set or TERM=dumb every colour SGR is dropped while bold, dim and reverse stay; every state reads from glyph plus word (✓ 200, ✕ 500, ▲ PRODUCTION)
-- [ ] No tinted surface fills: the selection row, status badges and the production chip are the only fills, rendered as reverse video
-- [ ] faint is used only for hints and key legends, never for content
-- [ ] The glyph set (rounded box drawing, ✓ ✕ ● ○ – ▲ ◆ ▸ ▾ █, arrows, spinner frames) matches 01 Foundations, each with its ASCII fallback
-- [ ] Tests render a screen in the terminal palette, a custom theme and NO_COLOR and check the styling each produces
+- [x] Each Theme token (bg, text, muted, faint, line, accent, onAccent, ok, warn, danger, info, selection) resolves to an ANSI slot or SGR attribute as tabled on 01 Foundations; the default is the terminal's own 16-colour palette and truecolour is never assumed
+- [x] A personal theme file in the user config directory (never in the project) selects `terminal` or a named theme with `base: terminal` and per-token overrides; unset tokens keep their slot; a missing file means the terminal palette
+- [x] A custom colour uses a 256-colour index only when the terminal reports 256-colour support; otherwise its slot is used
+- [x] A theme file that cannot be read falls back to the terminal palette and says which file and what is wrong, as a warn message
+- [x] With NO_COLOR set or TERM=dumb every colour SGR is dropped while bold, dim and reverse stay; every state reads from glyph plus word (✓ 200, ✕ 500, ▲ PRODUCTION)
+- [x] No tinted surface fills: the selection row, status badges and the production chip are the only fills, rendered as reverse video
+- [x] faint is used only for hints and key legends, never for content
+- [x] The glyph set (rounded box drawing, ✓ ✕ ● ○ – ▲ ◆ ▸ ▾ █, arrows, spinner frames) matches 01 Foundations, each with its ASCII fallback
+- [x] Tests render a screen in the terminal palette, a custom theme and NO_COLOR and check the styling each produces
