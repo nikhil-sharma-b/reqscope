@@ -115,8 +115,9 @@ func TestSendMatchesTheCLIByteForByte(t *testing.T) {
 	if hasLine(m, "one") || !hasLine(m, "two") {
 		t.Fatalf("find did not narrow the body:\n%s", screen(m))
 	}
-	if cmd := send(m, "y"); cmd == nil {
-		t.Fatal("copy did not reach the clipboard")
+	press(m, "y")
+	if got := clipboardOf(m, "enter"); got != "one\ntwo" {
+		t.Fatalf("copied %q", got)
 	}
 }
 

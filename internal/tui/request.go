@@ -441,7 +441,7 @@ func (m *Model) requestAction(id action) (bool, tea.Cmd) {
 	if m.req == nil {
 		switch id {
 		case actSend, actSave, actEditRaw, actEdit, actAdd, actRemove, actMethodCycle,
-			actBody, actBodyType, actAttach, actFind, actCopy, actCopyURL, actCopyPath, actHeaders, actClearRequest, actSaveAsNew, actReloadCase:
+			actBody, actBodyType, actAttach, actFind, actHeaders, actClearRequest, actSaveAsNew, actReloadCase:
 			m.say("Open an endpoint or saved request first")
 			return true, nil
 		}
@@ -501,18 +501,6 @@ func (m *Model) requestAction(id action) (bool, tea.Cmd) {
 			d.find = newInput("", "find in the body")
 		}
 		d.finding = true
-	case actCopy:
-		switch {
-		case d.exchange == nil:
-			m.say("Nothing to copy yet. Send the request, then copy its body.")
-		case d.exchange.Binary || d.exchange.BodyWithheld:
-			m.say("A binary body cannot be copied as text. Copy its URL with " + m.keyName(actCopyURL) + " and fetch it outside Reqscope.")
-		default:
-			m.ok("Copied the response body")
-			return true, tea.SetClipboard(d.exchange.Body)
-		}
-	case actCopyURL, actCopyPath:
-		return true, m.copyTarget(d, id == actCopyPath)
 	case actHeaders:
 		d.headers = !d.headers
 	case actClearRequest:
@@ -1347,35 +1335,4 @@ func (f *fileModal) content(m *Model, width, height int) (string, []string, []st
 		body = append(body, "", badStyle.Render(f.err))
 	}
 	return "Choose a file", body, []string{hint("enter", "open or choose"), hint("h", "up a folder"), hint("esc", "cancel")}
-}
-
-// copyTarget resolves the request against the active environment and copies
-// the credential-sanitized URL, or only its path when pathOnly is set.
-func (m *Model) copyTarget(d *draft, pathOnly bool) tea.Cmd {
-	return m.copyDestination(project.CloneDraft(d.request), pathOnly, "request")
-}
-
-// copyDestination copies where a draft would go. Empty path inputs stay as
-// {name} placeholders, so a draft copies before every value is filled in.
-func (m *Model) copyDestination(request project.RequestDraft, pathOnly bool, subject string) tea.Cmd {
-	if m.data.activeEnv == "" {
-		m.say("Choose an environment first so the URL can be resolved")
-		return nil
-	}
-	root, env, creds := m.root, m.data.activeEnv, m.credentials
-	return m.waitFor("Resolving the "+subject+"…", func() applyMsg {
-		full, path, err := project.DraftDestination(root, env, request, creds)
-		return func(m *Model) tea.Cmd {
-			if err != nil {
-				m.fail(err)
-				return nil
-			}
-			text, what := full, "URL"
-			if pathOnly {
-				text, what = path, "path"
-			}
-			m.ok("Copied the " + subject + " " + what)
-			return tea.SetClipboard(text)
-		}
-	})
 }

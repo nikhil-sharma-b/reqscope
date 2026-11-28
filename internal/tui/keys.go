@@ -58,7 +58,6 @@ const (
 	actEditContract, actExportContract, actCompareIDs                action = "edit-contract", "export-contract", "compare-ids"
 	actRetention, actPrune, actAttachRun, actReloadCase              action = "history-retention", "prune-history", "attach-run", "reload-case"
 	actClearRequest, actCancel, actSaveAsNew                         action = "clear-request", "cancel", "save-as-new"
-	actCopyURL, actCopyPath                                          action = "copy-url", "copy-path"
 	actExpand, actFollowRef                                          action = "expand", "open-schema"
 )
 
@@ -120,8 +119,6 @@ func actionTable() []actionDef {
 
 		{actSend, "send", "Send the request", []string{"s"}, []scope{scopeRequest}, 1},
 		{actSave, "save", "Save the request", []string{"ctrl+s"}, []scope{scopeRequest}, 8},
-		{actCopyURL, "copy URL", "Copy the full URL for the active environment; empty path inputs stay as {name}", []string{"u"}, []scope{scopeRequest, scopeEndpoints}, 0},
-		{actCopyPath, "copy path", "Copy the path; empty path inputs stay as {name}", []string{"p"}, []scope{scopeRequest, scopeEndpoints}, 0},
 		{actEditRaw, "edit JSON", "Edit the whole request as JSON in your editor", []string{"E"}, []scope{scopeRequest}, 0},
 
 		{actEdit, "edit", "Edit the selected field", []string{"enter"}, []scope{scopeForm}, 2},
@@ -136,7 +133,9 @@ func actionTable() []actionDef {
 		{actFollowRef, "open", "Open the named schema (Name →)", []string{"right"}, []scope{scopeContract}, 2},
 
 		{actFind, "find", "Find text in the response", []string{"/"}, []scope{scopeResponse}, 2},
-		{actCopy, "copy", "Copy the response body", []string{"y"}, []scope{scopeResponse}, 4},
+		// y is the only copy key: it opens the Copy dialog for whatever has
+		// focus.
+		{actCopy, "copy", "Copy the URL, path, curl, body or headers…", []string{"y"}, []scope{scopeEndpoints, scopeSaved, scopeHistory, scopeRequest}, 0},
 		{actHeaders, "headers", "Show the response headers or the body", []string{"enter", "H"}, []scope{scopeResponse}, 5},
 
 		{actRenameProject, "", "Rename the project", nil, []scope{scopeCommand}, 0},
@@ -287,7 +286,8 @@ func newKeymap(c KeyConfig) (*keymap, error) {
 // its keys did.
 var retiredActions = map[string]bool{"zoom": true, "pane-left": true, "pane-right": true, "next-tab": true, "previous-tab": true,
 	"saved": true, "method-filter": true, "group-by-tag": true,
-	"use-environment": true, "new-environment": true, "delete-environment": true, "allow-cli": true, "credentials": true}
+	"use-environment": true, "new-environment": true, "delete-environment": true, "allow-cli": true, "credentials": true,
+	"copy-url": true, "copy-path": true}
 
 func validKey(s string) bool {
 	if utf8.RuneCountInString(s) == 1 {

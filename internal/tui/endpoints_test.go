@@ -638,8 +638,9 @@ func TestEndpointListCopiesPathAsListed(t *testing.T) {
 	os.WriteFile(file, []byte(document), 0600)
 	startImport(t, m, file)
 	press(m, "enter")
-	if got := clipboardOf(m, "p"); got != "/pets/{id}" {
+	press(m, "y")
+	if got := clipboardOf(m, "enter"); got != "/pets/{id}" {
 		t.Fatalf("clipboard %q\n%s", got, screen(m))
 	}
-	wantScreen(t, m, "Copied the endpoint path")
+	wantScreen(t, m, "Copied Path")
 }

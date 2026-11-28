@@ -547,6 +547,8 @@ func (m *Model) do(id action) tea.Cmd {
 		}
 	case actOpen:
 		return m.openSelection()
+	case actCopy:
+		return m.openCopy()
 	case actRenameProject:
 		m.renameProject()
 	case actValidateProject:
