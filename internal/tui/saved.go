@@ -32,6 +32,10 @@ func (m *Model) actionsMenu() modal {
 		if c, ok := m.selectedCase(); ok {
 			return m.savedMenu(c)
 		}
+	case m.tab == historyTab:
+		if r, ok := m.selectedRun(); ok {
+			return m.runActions(r, nil)
+		}
 	}
 	return m.commandMenu()
 }

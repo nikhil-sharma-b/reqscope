@@ -121,10 +121,8 @@ type Model struct {
 	detailFocus  bool
 	detailScroll int
 
-	history     []project.Run
-	historyNext *int
-	historyMeta project.HistoryPage
-	compareFrom string
+	history []project.Run
+	marked  []string
 
 	modal modal
 	// gate is the latest safety stop; it shows while its overlay is open.
@@ -452,9 +450,8 @@ func (m *Model) back() tea.Cmd {
 		m.screen = browseScreen
 	case m.lists[m.tab].query() != "":
 		m.clearFind()
-	case m.tab == historyTab && m.compareFrom != "":
-		m.compareFrom = ""
-		m.say("Comparison cancelled")
+	case m.tab == historyTab && len(m.marked) > 0:
+		m.marked = nil
 	case m.tab == endpointsTab && m.schemas:
 		m.leaveSchemas()
 	}
@@ -523,11 +520,16 @@ func (m *Model) do(id action) tea.Cmd {
 	case actTab1, actTab3, actTab4:
 		m.switchTab(map[action]tabID{actTab1: endpointsTab, actTab3: scenariosTab, actTab4: historyTab}[id])
 	case actFocus:
-		m.focusPane(!m.rightFocused())
+		if m.screen != browseScreen || m.tab != historyTab {
+			m.focusPane(!m.rightFocused())
+		}
 	case actUp, actDown, actTop, actBottom, actPageDown, actPageUp:
 		m.navigate(id)
 	case actFilter:
 		m.lists[m.tab].startFilter()
+		if m.tab == historyTab {
+			m.inputChanged()
+		}
 	case actOpen:
 		return m.openSelection()
 	case actRenameProject:
@@ -785,6 +787,15 @@ func (m *Model) header(width int) []string {
 	}
 	fits := func(left, right string) bool {
 		return ansi.StringWidth(left)+ansi.StringWidth(right)+3 <= width
+	}
+	if m.tab == historyTab {
+		left := name + "  " + full
+		for _, sendsTo := range []bool{true, false} {
+			room := width - 4 - ansi.StringWidth(left) - ansi.StringWidth(right(sendsTo, ""))
+			if url != "" && room >= 12 {
+				return []string{line(left, right(sendsTo, middle(url, room))), rule}
+			}
+		}
 	}
 	for _, c := range [][2]string{
 		{name + "  " + full, right(true, url)},
@@ -1065,6 +1076,9 @@ func (m *Model) openLabel() string {
 	if m.importFirst() {
 		return "import a spec"
 	}
+	if m.tab == historyTab && len(m.marked) == 2 {
+		return "compare"
+	}
 	return [tabCount]string{"open request", "edit", "open run"}[m.tab]
 }
 
@@ -1073,6 +1087,8 @@ func (m *Model) openLabel() string {
 // saved request, whose other actions are in the command menu.
 func (m *Model) browseHints() []string {
 	switch {
+	case m.tab == historyTab:
+		return m.historyHints()
 	case m.detailFocus:
 		label := m.openLabel()
 		if _, ok := m.selectedEndpoint(); ok {

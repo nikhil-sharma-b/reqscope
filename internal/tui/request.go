@@ -24,13 +24,14 @@ import (
 // Drafts live for the session, one per endpoint or saved request, so moving
 // between endpoints never throws away what was typed.
 type draft struct {
-	key       string
-	request   project.RequestDraft
-	guided    []project.GuidedField
-	caseRes   *project.CaseResource
-	caseEdits *project.Case
-	baseline  string
-	label     string
+	key         string
+	request     project.RequestDraft
+	guided      []project.GuidedField
+	caseRes     *project.CaseResource
+	caseEdits   *project.Case
+	baseline    string
+	label       string
+	fromHistory string
 
 	cursor  int
 	offset  int

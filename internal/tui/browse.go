@@ -33,7 +33,7 @@ func (m *Model) browseView(width, height int) []string {
 		lines := m.listView(w-4, height-2)
 		l := &m.lists[m.tab]
 		other := ""
-		if hasPreview && !(m.tab == endpointsTab && m.schemas) {
+		if hasPreview && m.tab != historyTab && !(m.tab == endpointsTab && m.schemas) {
 			other = m.otherPane("Preview")
 		}
 		return drawPane(pane{title: title, count: m.paneCount(), other: other, lines: lines,
@@ -44,7 +44,7 @@ func (m *Model) browseView(width, height int) []string {
 		return drawPane(pane{title: m.previewTitle(), other: m.otherPane(title), lines: body, scroll: scroll, focused: focused}, w, height)
 	}
 	// Schemas are a list to pick from; each opens in the contract viewer.
-	if m.tab == endpointsTab && m.schemas {
+	if m.tab == historyTab || m.tab == endpointsTab && m.schemas {
 		return list(width, true)
 	}
 	// Below the split width one pane shows at a time: whichever has focus.
@@ -62,6 +62,9 @@ func (m *Model) browseView(width, height int) []string {
 // on Endpoints how many of them match.
 func (m *Model) paneCount() string {
 	n := strconv.Itoa(m.listCount())
+	if m.tab == historyTab && m.lists[historyTab].query() != "" {
+		return n + " of " + strconv.Itoa(len(m.history))
+	}
 	if m.tab == endpointsTab && !m.schemas && m.lists[endpointsTab].query() != "" {
 		return n + " of " + strconv.Itoa(m.unfilteredCount())
 	}
@@ -113,10 +116,6 @@ func (m *Model) previewLines(width int) []string {
 	case scenariosTab:
 		if s, ok := m.selectedScenario(); ok {
 			return m.scenarioPreview(s, width)
-		}
-	case historyTab:
-		if r, ok := m.selectedRun(); ok {
-			return m.runPreview(r, width)
 		}
 	}
 	return nil
@@ -568,44 +567,6 @@ func (m *Model) scenarioPreview(s project.ScenarioResource, width int) []string 
 	return lines
 }
 
-func (m *Model) runPreview(r project.Run, width int) []string {
-	if r.ScenarioID != "" {
-		lines := []string{bold.Render(m.scenarioName(r.ScenarioID)), outcomeStyle(r.Outcome).Render(r.Outcome), quiet.Render(r.StartedAt.Local().Format("Jan 02 15:04:05") + "  " + m.envName(r.Environment))}
-		if r.Error != "" {
-			lines = append(lines, "", badStyle.Render(clip(r.Error, width)))
-		}
-		return lines
-	}
-	ex := r.Response
-	lines := []string{}
-	if ex.Status != 0 {
-		lines = append(lines, statusBadge(ex.Status, statusText(ex.Status))+"  "+quiet.Render(fmt.Sprintf("%d ms  %s", ex.DurationMS, humanBytes(ex.RetainedBytes))))
-	} else {
-		lines = append(lines, outcomeStyle(r.Outcome).Render(r.Outcome))
-	}
-	lines = append(lines, methodStyle(ex.Method).Render(ex.Method)+"  "+clip(ex.Destination, width-len(ex.Method)-2))
-	lines = append(lines, quiet.Render(r.StartedAt.Local().Format("Jan 02 15:04:05")+"  "+m.envName(r.Environment)))
-	if r.Pinned {
-		lines = append(lines, accent.Render("◆ pinned"))
-	}
-	if r.Error != "" {
-		lines = append(lines, "")
-		for _, line := range wrap(r.Error, width) {
-			lines = append(lines, badStyle.Render(line))
-		}
-	}
-	if ex.Body != "" && !ex.Binary && !ex.BodyWithheld {
-		lines = append(lines, "")
-		for i, line := range bodyLines(ex) {
-			if i >= 40 {
-				break
-			}
-			lines = append(lines, jsonLine(line))
-		}
-	}
-	return lines
-}
-
 func (m *Model) envName(id string) string {
 	if e, ok := m.envByID(id); ok {
 		return e.Name
@@ -658,7 +619,9 @@ func (m *Model) openSelection() tea.Cmd {
 			return m.editScenario(s)
 		}
 	case historyTab:
-		if r, ok := m.selectedRun(); ok {
+		if len(m.marked) == 2 {
+			m.showComparison(m.marked[0], m.marked[1])
+		} else if r, ok := m.selectedRun(); ok {
 			m.viewRun(r)
 		}
 	}

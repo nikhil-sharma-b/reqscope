@@ -374,6 +374,7 @@ type viewerModal struct {
 	copyText string
 	extra    []extraKey
 	width    int
+	jumpLine int // one-based logical line to scroll to at the next draw
 	// back is the modal to return to on close, when opened from one.
 	back modal
 }
@@ -419,7 +420,10 @@ func (v *viewerModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 
 func (v *viewerModal) content(m *Model, width, height int) (string, []string, []string) {
 	var body []string
-	for _, line := range v.lines {
+	for i, line := range v.lines {
+		if i+1 == v.jumpLine {
+			v.scroll, v.jumpLine = len(body), 0
+		}
 		body = append(body, wrapStyled(line, width)...)
 	}
 	body = scrollLines(body, &v.scroll, height, &v.pos)

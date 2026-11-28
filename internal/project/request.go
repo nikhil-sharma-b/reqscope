@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -74,6 +75,7 @@ type PreparedRequest struct {
 	review         AccessReview
 	draft          RequestDraft
 	form           []preparedFormField
+	reopen         RequestDraft
 }
 type Exchange struct {
 	RunID         string        `json:"runId,omitempty"`
@@ -275,6 +277,23 @@ func prepareRequestSnapshot(root, env string, d RequestDraft, interactive bool, 
 		}
 		paths[name] = v
 	}
+	reopen := RequestDraft{Method: d.Method, Module: d.Module, EndpointID: d.EndpointID, Path: maps.Clone(paths),
+		BodyType: d.BodyType, TimeoutMS: d.TimeoutMS, MaxBodyBytes: d.MaxBodyBytes, MaxRedirects: d.MaxRedirects}
+	reopen.URL, _, _ = strings.Cut(raw, "?")
+	reopen.URL, _, _ = strings.Cut(reopen.URL, "#")
+	if parsed.User != nil {
+		reopen.URL = ""
+	}
+	for _, name := range slices.Sorted(maps.Keys(query)) {
+		for _, value := range query[name] {
+			reopen.Query = append(reopen.Query, RequestField{Name: name, Value: value})
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(headers)) {
+		for _, value := range headers[name] {
+			reopen.Headers = append(reopen.Headers, RequestField{Name: name, Value: value})
+		}
+	}
 	if endpoint != nil {
 		if err = serializeContract(*endpoint, paths, query, headers); err != nil {
 			return p, err
@@ -407,7 +426,8 @@ func prepareRequestSnapshot(root, env string, d RequestDraft, interactive bool, 
 		URL, Body, Grant string
 		Header           http.Header
 	}{d, u.String(), body, r.Fingerprint, headers})
-	p = PreparedRequest{Method: method, URL: SanitizedDestination(u.String()), Classification: r.Classification, Fingerprint: Digest(data), request: req, review: r, draft: d, form: form}
+	reopen.Method, reopen.ContentType = method, d.ContentType
+	p = PreparedRequest{Method: method, URL: SanitizedDestination(u.String()), Classification: r.Classification, Fingerprint: Digest(data), request: req, review: r, draft: d, form: form, reopen: reopen}
 	return p, nil
 }
 func SanitizedDestination(raw string) string {
@@ -432,6 +452,7 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 	}
 	var p PreparedRequest
 	var used []localCredential
+	var bodyTemplate string
 	defer func() {
 		err = c.SanitizeError(err)
 		result.RunID = id
@@ -465,6 +486,13 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 		}
 		contract, _ := json.Marshal(endpoint)
 		r := Run{ScenarioRunID: opts.scenarioRunID, StepID: opts.stepID, ID: id, CaseID: opts.CaseID, Environment: c.Sanitize(env), StartedAt: started.UTC(), InputDigest: inputDigest, ContractDigest: Digest(contract), Request: request, Response: result, Outcome: "completed"}
+		if endpoint != nil {
+			r.Route = c.Sanitize(endpoint.Path)
+		}
+		if p.request != nil {
+			replay, omitted := c.reopenEvidence(p, request, bodyTemplate, used)
+			r.reopen, r.reopenOmitted = &replay, omitted
+		}
 		if err != nil {
 			r.Outcome = "failed"
 			r.Error = err.Error()
@@ -504,6 +532,9 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 	}
 	if opts.Interactive && p.Classification == "production" && opts.Confirmation != p.Fingerprint {
 		return Exchange{}, Fail("access_denied", "production send requires confirmation of the current request")
+	}
+	if p.draft.BodyFile == "" && p.draft.BodyType != "form" && p.draft.BodyType != "multipart" && p.request.ContentLength <= 1<<20 {
+		bodyTemplate, _ = ioRequestBody(p.request)
 	}
 	used, err = c.attach(root, env, p)
 	if err != nil {

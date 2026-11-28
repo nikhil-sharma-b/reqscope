@@ -496,6 +496,9 @@ func queryText(s string) string {
 
 // draftSource is the request line's second row: where the draft came from.
 func (m *Model) draftSource(d *draft) string {
+	if d.fromHistory != "" && d.caseRes == nil {
+		return d.fromHistory
+	}
 	r := d.request
 	ep, linked := m.data.endpoints[r.EndpointID]
 	switch {

@@ -700,11 +700,15 @@ func (c *Credentials) Sanitize(text string) string {
 // SanitizeJSON handles JSON escapes and redacts authentication positions even
 // for server-generated values which are not in the registered-value set.
 func (c *Credentials) SanitizeJSON(raw []byte) []byte {
+	return c.sanitizeJSON(raw, false)
+}
+
+func (c *Credentials) sanitizeJSON(raw []byte, keepReferences bool) []byte {
 	var v any
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	if !json.Valid(raw) || decoder.Decode(&v) != nil {
-		return []byte(c.sanitizeTextPositions(string(raw), nil))
+		return []byte(c.sanitizeTextPositions(string(raw), nil, keepReferences))
 	}
 	var walk func(any) any
 	walk = func(v any) any {
@@ -720,17 +724,15 @@ func (c *Credentials) SanitizeJSON(raw []byte) []byte {
 			result := map[string]any{}
 			field, _ := x["name"].(string)
 			for k, item := range x {
-				if k == "value" && sensitivePosition(field) {
-					if value, ok := item.(string); ok && !secretReference.MatchString(value) {
+				sensitive := sensitivePosition(k)
+				if sensitive || k == "value" && sensitivePosition(field) {
+					value, _ := item.(string)
+					isRef := opaqueCredentialReference(value)
+					if !isRef || sensitive && !keepReferences {
 						item = "[REDACTED]"
 					}
 				}
-				if sensitivePosition(k) {
-					item = "[REDACTED]"
-				} else {
-					item = walk(item)
-				}
-				result[c.Sanitize(k)] = item
+				result[c.Sanitize(k)] = walk(item)
 			}
 			return result
 		}
@@ -766,54 +768,63 @@ func (c *Credentials) sanitizeExchange(result *Exchange, used []localCredential)
 	result.Headers = h
 	if !result.Binary {
 		media := strings.ToLower(strings.TrimSpace(strings.Split(result.Headers.Get("Content-Type"), ";")[0]))
-		trimmed := strings.TrimSpace(result.Body)
-		structured := media == "application/json" || strings.HasSuffix(media, "+json") || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
-		if structured && !json.Valid([]byte(result.Body)) {
-			result.Body = ""
-			result.BodyWithheld = true
-		} else if media == "application/xml" || media == "text/xml" || strings.HasSuffix(media, "+xml") || strings.HasPrefix(trimmed, "<") {
-			var safe bool
-			result.Body, safe = c.sanitizeXML(result.Body, used)
-			result.BodyWithheld = !safe
-		} else if media == "application/x-www-form-urlencoded" {
-			fields, err := url.ParseQuery(result.Body)
-			if err != nil {
-				result.Body = ""
-				result.BodyWithheld = true
-			} else {
-				for name, values := range fields {
-					sensitive := sensitivePosition(name)
-					for _, item := range used {
-						if strings.EqualFold(name, item.Field) {
-							sensitive = true
-						}
-					}
-					if sensitive {
-						fields[name] = []string{"[REDACTED]"}
-					} else {
-						for i, v := range values {
-							values[i] = c.Sanitize(v)
-						}
-						fields[name] = values
-					}
-				}
-				result.Body = fields.Encode()
-			}
-		} else {
-			result.Body = string(c.SanitizeJSON([]byte(result.Body)))
-			if !json.Valid([]byte(result.Body)) {
-				result.Body = c.sanitizeTextPositions(result.Body, used)
-			}
-		}
-		// Redact bound body/query field names in structured responses as well.
-		for _, item := range used {
-			if item.Field != "" {
-				result.Body = redactResponseField(result.Body, item.Field)
-			}
-		}
+		result.Body, result.BodyWithheld = c.sanitizeExchangeBody(result.Body, media, result.BodyWithheld, used, false)
 	}
 	result.Destination = c.Sanitize(result.Destination)
 	c.sanitizeContract(result.Contract, used)
+}
+
+func opaqueCredentialReference(value string) bool {
+	return value != "" && secretReference.FindString(value) == value
+}
+
+func (c *Credentials) sanitizeExchangeBody(body, media string, withheld bool, used []localCredential, keepReferences bool) (string, bool) {
+	trimmed := strings.TrimSpace(body)
+	structured := media == "application/json" || strings.HasSuffix(media, "+json") || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
+	if structured && !json.Valid([]byte(body)) {
+		return "", true
+	} else if media == "application/xml" || media == "text/xml" || strings.HasSuffix(media, "+xml") || strings.HasPrefix(trimmed, "<") {
+		var safe bool
+		body, safe = c.sanitizeXML(body, used, keepReferences)
+		withheld = !safe
+	} else if media == "application/x-www-form-urlencoded" {
+		fields, err := url.ParseQuery(body)
+		if err != nil {
+			return "", true
+		} else {
+			for name, values := range fields {
+				sensitive := sensitivePosition(name)
+				for _, item := range used {
+					if strings.EqualFold(name, item.Field) {
+						sensitive = true
+					}
+				}
+				if sensitive && !keepReferences {
+					fields[name] = []string{"[REDACTED]"}
+				} else {
+					for i, v := range values {
+						if sensitive && !opaqueCredentialReference(v) {
+							v = "[REDACTED]"
+						}
+						values[i] = c.Sanitize(v)
+					}
+					fields[name] = values
+				}
+			}
+			body = fields.Encode()
+		}
+	} else if json.Valid([]byte(body)) {
+		body = string(c.sanitizeJSON([]byte(body), keepReferences))
+		// Redact bound body/query field names in structured responses too.
+		for _, item := range used {
+			if item.Field != "" {
+				body = redactResponseField(body, item.Field)
+			}
+		}
+	} else {
+		body = c.sanitizeTextPositions(body, used, keepReferences)
+	}
+	return body, withheld
 }
 
 // sanitizeContract keeps credentials out of contract mismatches: values in
@@ -889,14 +900,43 @@ func (c *Credentials) SanitizeError(err error) error {
 // Plain text header-style and form-style assignments also have known positions.
 var authenticationAssignment = regexp.MustCompile(`(?im)((?:authorization|proxy-authorization|cookie|set-cookie|password|passwd|token|access_token|refresh_token|api_key|apikey|secret|client_secret)[ \t]*[:=][ \t]*)([^\r\n&]+)`)
 
-func (c *Credentials) sanitizeTextPositions(text string, used []localCredential) string {
+func (c *Credentials) sanitizeTextPositions(text string, used []localCredential, keepReferences bool) string {
 	text = c.Sanitize(text)
-	text = authenticationAssignment.ReplaceAllString(text, "${1}[REDACTED]")
+	references := map[string]string{}
+	if keepReferences {
+		// Keep the assignment matcher from mistaking the colon inside an
+		// opaque reference for a sensitive field assignment.
+		prefix := "\x00credential"
+		for strings.Contains(text, prefix) {
+			prefix += "\x00"
+		}
+		text = secretReference.ReplaceAllStringFunc(text, func(ref string) string {
+			marker := prefix + strconv.Itoa(len(references)) + "\x00"
+			references[marker] = ref
+			return marker
+		})
+	}
+	redact := func(pattern *regexp.Regexp, text string) string {
+		if len(references) == 0 {
+			return pattern.ReplaceAllString(text, "${1}[REDACTED]")
+		}
+		return pattern.ReplaceAllStringFunc(text, func(match string) string {
+			parts := pattern.FindStringSubmatch(match)
+			if _, ok := references[strings.TrimSpace(parts[2])]; ok {
+				return match
+			}
+			return parts[1] + "[REDACTED]"
+		})
+	}
+	text = redact(authenticationAssignment, text)
 	for _, item := range used {
 		if item.Field != "" {
 			position := regexp.MustCompile(`(?im)(` + regexp.QuoteMeta(item.Field) + `[ \t]*[:=][ \t]*)([^\r\n&]+)`)
-			text = position.ReplaceAllString(text, "${1}[REDACTED]")
+			text = redact(position, text)
 		}
+	}
+	for marker, ref := range references {
+		text = strings.ReplaceAll(text, marker, ref)
 	}
 	return text
 }

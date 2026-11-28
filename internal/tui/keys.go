@@ -113,7 +113,7 @@ func actionTable() []actionDef {
 		{actDeleteScenario, "delete", "Delete the scenario", []string{"d"}, []scope{scopeScenarios}, 7},
 
 		{actPin, "pin", "Pin or unpin the run", []string{"p"}, []scope{scopeHistory}, 2},
-		{actCompare, "compare", "Compare runs: press on one, then on another", []string{"c"}, []scope{scopeHistory}, 4},
+		{actCompare, "mark", "Mark or unmark a run for comparison", []string{"space"}, []scope{scopeHistory}, 4},
 		{actDeleteRun, "delete", "Delete the run", []string{"d"}, []scope{scopeHistory}, 5},
 
 		{actUseEnv, "use", "Send requests to this environment", []string{"u"}, []scope{scopeEnvs}, 2},

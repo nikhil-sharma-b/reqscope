@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // IgnoreRules apply only to comparisons. A pointer suppresses the value at that
@@ -42,14 +43,18 @@ func (r IgnoreRules) Validate() error {
 }
 
 type RunIdentity struct {
-	ID             string `json:"id"`
-	Environment    string `json:"environment"`
-	ContractDigest string `json:"contractDigest"`
-	InputDigest    string `json:"inputDigest"`
-	RetainedBytes  int    `json:"retainedBytes"`
-	Binary         bool   `json:"binary"`
-	Truncated      bool   `json:"truncated"`
-	BodyWithheld   bool   `json:"bodyWithheld"`
+	ID             string    `json:"id"`
+	Environment    string    `json:"environment"`
+	ContractDigest string    `json:"contractDigest"`
+	InputDigest    string    `json:"inputDigest"`
+	RetainedBytes  int       `json:"retainedBytes"`
+	Binary         bool      `json:"binary"`
+	Truncated      bool      `json:"truncated"`
+	BodyWithheld   bool      `json:"bodyWithheld"`
+	Method         string    `json:"-"`
+	Route          string    `json:"-"`
+	Status         int       `json:"-"`
+	StartedAt      time.Time `json:"-"`
 }
 type Difference struct {
 	Area   string `json:"area"`
@@ -69,12 +74,29 @@ type Comparison struct {
 }
 
 func identity(r Run) RunIdentity {
-	return RunIdentity{r.ID, comparisonClip(r.Environment, 512), r.ContractDigest, r.InputDigest, r.Response.RetainedBytes, r.Response.Binary, r.Response.Truncated, r.Response.BodyWithheld}
+	route := r.Route
+	if route == "" {
+		route = r.Request.Destination
+	}
+	return RunIdentity{ID: r.ID, Environment: comparisonClip(r.Environment, 512), ContractDigest: r.ContractDigest,
+		InputDigest: r.InputDigest, RetainedBytes: r.Response.RetainedBytes, Binary: r.Response.Binary,
+		Truncated: r.Response.Truncated, BodyWithheld: r.Response.BodyWithheld, Method: r.Request.Method,
+		Route: route, Status: r.Response.Status, StartedAt: r.StartedAt}
 }
 
 // CompareRuns reads both records under the history lock. Nil rules selects the
 // case's saved rules; supplied rules replace them for this comparison only.
 func CompareRuns(root, beforeID, afterID string, rules *IgnoreRules) (result Comparison, err error) {
+	return compareRuns(root, beforeID, afterID, rules, true)
+}
+
+// CompareHistoryRuns also compares independent requests. Saved comparison
+// rules apply when both runs belong to the same saved request.
+func CompareHistoryRuns(root, beforeID, afterID string) (Comparison, error) {
+	return compareRuns(root, beforeID, afterID, nil, false)
+}
+
+func compareRuns(root, beforeID, afterID string, rules *IgnoreRules, requireCase bool) (result Comparison, err error) {
 	result.Differences = []Difference{}
 	result.Limitations = []string{}
 	err = historyDB(root, func(db *sql.DB) error {
@@ -93,10 +115,16 @@ func CompareRuns(root, beforeID, afterID string, rules *IgnoreRules) (result Com
 		if e != nil {
 			return e
 		}
-		if a.CaseID == "" || a.CaseID != b.CaseID {
+		sameCase := a.CaseID != "" && a.CaseID == b.CaseID
+		if requireCase && !sameCase {
 			return Fail("invalid_input", "comparison requires two runs of the same saved case")
 		}
-		if rules == nil {
+		if a.Scenario != nil || b.Scenario != nil {
+			return Fail("invalid_input", "compare individual request runs instead of scenario reports")
+		}
+		if rules != nil {
+			result.Ignore = *rules
+		} else if sameCase {
 			items, e := cases(root)
 			if e != nil {
 				return e
@@ -107,13 +135,13 @@ func CompareRuns(root, beforeID, afterID string, rules *IgnoreRules) (result Com
 					break
 				}
 			}
-		} else {
-			result.Ignore = *rules
 		}
 		if e := result.Ignore.Validate(); e != nil {
 			return e
 		}
-		result.CaseID = a.CaseID
+		if sameCase {
+			result.CaseID = a.CaseID
+		}
 		result.Before = identity(a)
 		result.After = identity(b)
 		result.compare(a, b)
@@ -180,6 +208,14 @@ func (c *Comparison) compare(a, b Run) {
 		return out
 	}
 	ah, bh := headers(a.Response.Headers), headers(b.Response.Headers)
+	ignored := jsonIgnore{pointers: make(map[string]bool)}
+	for _, pointer := range c.Ignore.JSONPointers {
+		ignored.pointers[pointer] = true
+	}
+	for _, path := range c.Ignore.JSONPaths {
+		steps, _ := parseJSONPath(path)
+		ignored.paths = append(ignored.paths, steps)
+	}
 	for _, k := range comparisonKeys(ah, bh) {
 		x, xok := ah[k]
 		y, yok := bh[k]
@@ -188,9 +224,10 @@ func (c *Comparison) compare(a, b Run) {
 		}
 	}
 	for _, v := range []struct {
-		label string
-		x     Exchange
-	}{{"Before", a.Response}, {"After", b.Response}} {
+		label   string
+		x       Exchange
+		headers map[string]any
+	}{{"Before", a.Response, ah}, {"After", b.Response, bh}} {
 		if v.x.Status == 0 {
 			c.limitation(v.label + " response unavailable")
 		}
@@ -203,8 +240,14 @@ func (c *Comparison) compare(a, b Run) {
 		if v.x.Truncated {
 			c.limitation(v.label + " body was truncated")
 		}
-		raw, _ := json.Marshal(v.x.Headers)
-		if strings.Contains(v.x.Body, "[REDACTED]") || strings.Contains(string(raw), "[REDACTED]") {
+		raw, _ := json.Marshal(v.headers)
+		bodyRedacted := maskedRunValue(v.x.Body)
+		if bodyRedacted && (len(ignored.pointers) > 0 || len(ignored.paths) > 0) {
+			if body, err := jsonValue(v.x.Body); err == nil {
+				bodyRedacted = ignored.visibleRedaction(body, "", nil)
+			}
+		}
+		if bodyRedacted || maskedRunValue(string(raw)) {
 			c.limitation(v.label + " evidence is redacted; hidden values cannot be compared")
 		}
 	}
@@ -225,14 +268,6 @@ func (c *Comparison) compare(a, b Run) {
 	bv, be := jsonValue(y.Body)
 	if ae == nil && be == nil {
 		c.BodyFormat = "json"
-		ignored := jsonIgnore{pointers: make(map[string]bool)}
-		for _, pointer := range c.Ignore.JSONPointers {
-			ignored.pointers[pointer] = true
-		}
-		for _, path := range c.Ignore.JSONPaths {
-			steps, _ := parseJSONPath(path)
-			ignored.paths = append(ignored.paths, steps)
-		}
 		c.jsonDiff("", av, true, bv, true, nil, ignored)
 		return
 	}
@@ -310,6 +345,33 @@ func (r jsonIgnore) matches(pointer string, steps []pathStep) bool {
 		}
 		if match {
 			return true
+		}
+	}
+	return false
+}
+
+func (r jsonIgnore) visibleRedaction(value any, path string, steps []pathStep) bool {
+	if r.matches(path, steps) {
+		return false
+	}
+	if len(steps) > 64 {
+		// The diff reports this depth as a limitation as well.
+		return true
+	}
+	switch x := value.(type) {
+	case string:
+		return maskedRunValue(x)
+	case map[string]any:
+		for key, child := range x {
+			if maskedRunValue(key) || r.visibleRedaction(child, path+"/"+pointerToken(key), append(steps, pathStep{kind: '.', key: key})) {
+				return true
+			}
+		}
+	case []any:
+		for i, child := range x {
+			if r.visibleRedaction(child, path+"/"+strconv.Itoa(i), append(steps, pathStep{kind: '[', index: i})) {
+				return true
+			}
 		}
 	}
 	return false

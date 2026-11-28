@@ -2,7 +2,9 @@ package tui
 
 import (
 	"fmt"
+	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -175,9 +177,6 @@ func (m *Model) navigate(id action) {
 	}
 	l.cursor = max(0, min(l.cursor, n-1))
 	m.skipHeader(dir)
-	if m.tab == historyTab && l.cursor >= n-1 {
-		m.loadMoreHistory()
-	}
 }
 
 func (m *Model) pageSize() int { return max(1, m.height-6) }
@@ -188,6 +187,9 @@ func (m *Model) listView(width, height int) []string {
 	l := &m.lists[m.tab]
 	src := m.source()
 	lines := []string{m.listHeading(width, src)}
+	if m.tab == historyTab && src.n > 0 {
+		lines = append(lines, quiet.Render(" "+clip(m.historyListNote(), width-1)))
+	}
 	// Endpoints names its count in the pane title, so the line under it is
 	// only for a find.
 	if m.tab == endpointsTab && !m.schemas && l.query() == "" && !l.filtering {
@@ -232,7 +234,7 @@ func (m *Model) listHeading(width int, src source) string {
 	right := ""
 	var left string
 	switch {
-	case m.tab == endpointsTab && !m.schemas && (l.filtering || l.query() != ""):
+	case (m.tab == historyTab || m.tab == endpointsTab && !m.schemas) && (l.filtering || l.query() != ""):
 		left = accentBold.Render("/") + " " + l.filter.view(max(1, width-4), l.filtering)
 	case l.filtering:
 		left = accentBold.Render("/") + " " + l.filter.view(max(1, width-ansi.StringWidth(right)-16), true) + "  " + quiet.Render(fmt.Sprintf("%d match%s", count, plural(count, "", "es")))
@@ -260,9 +262,6 @@ func (m *Model) listNoun(n int) string {
 	text := strconv.Itoa(n) + " " + noun[1]
 	if n == 1 {
 		text = "1 " + noun[0]
-	}
-	if m.tab == historyTab && m.historyMeta.Total > n {
-		text = fmt.Sprintf("%d of %d runs", n, m.historyMeta.Total)
 	}
 	return text
 }
@@ -803,58 +802,130 @@ func (m *Model) scenarioSource() source {
 }
 
 func (m *Model) filteredRuns() []project.Run {
-	q := m.lists[historyTab].query()
+	q := strings.ToLower(m.lists[historyTab].query())
 	if q == "" {
 		return m.history
 	}
+	_, statusErr := strconv.Atoi(q)
+	statusQuery := len(q) == 3 && (statusErr == nil || q[0] >= '1' && q[0] <= '9' && q[1:] == "xx")
 	var out []project.Run
 	for _, r := range m.history {
-		if matches(q, r.ID, r.Response.Method, r.Response.Destination, r.Outcome, strconv.Itoa(r.Response.Status)) {
+		if statusQuery {
+			status := r.Response.Status
+			if q == strconv.Itoa(status) || q == fmt.Sprintf("%dxx", status/100) {
+				out = append(out, r)
+			}
+			continue
+		}
+		method, path := runRoute(r)
+		if matches(q, r.ID, method+" "+path, r.Outcome,
+			m.envName(r.Environment), r.Environment, m.scenarioName(r.ScenarioID)) {
 			out = append(out, r)
 		}
 	}
 	return out
 }
 
-func runTime(t time.Time) string {
-	t = t.Local()
-	if y, mo, d := t.Date(); y == time.Now().Year() && mo == time.Now().Month() && d == time.Now().Day() {
-		return t.Format("15:04:05")
+func runRoute(r project.Run) (string, string) {
+	if r.Route != "" {
+		return r.Request.Method, r.Route
 	}
-	return t.Format("Jan 02 15:04")
+	method, destination := r.Request.Method, r.Request.Destination
+	if method == "" {
+		method, destination = r.Response.Method, r.Response.Destination
+	}
+	if u, err := url.Parse(destination); err == nil && u.IsAbs() {
+		destination = u.EscapedPath()
+		if destination == "" {
+			destination = "/"
+		}
+	}
+	return method, destination
+}
+
+// historyRows inserts a heading at the start of each nonempty group.
+func (m *Model) historyRows() ([]project.Run, map[int]string) {
+	items := m.filteredRuns()
+	headings := map[int]string{}
+	l := m.lists[historyTab]
+	if len(items) == 0 || l.filtering || l.query() != "" {
+		return items, headings
+	}
+	pinned := sort.Search(len(items), func(i int) bool { return !items[i].Pinned })
+	if pinned > 0 {
+		headings[0] = "Pinned"
+	}
+	if pinned < len(items) {
+		i := 0
+		if pinned > 0 {
+			i = pinned + 1
+		}
+		headings[i] = "Recent"
+	}
+	return items, headings
+}
+
+func runRowIndex(i int, headings map[int]string) int {
+	index := i
+	for at := range headings {
+		if at <= i {
+			index--
+		}
+	}
+	return index
+}
+
+func (m *Model) historyListNote() string {
+	l := m.lists[historyTab]
+	switch {
+	case l.filtering || l.query() != "":
+		return "Matches endpoint, status or environment, e.g. orders, 5xx, production."
+	case len(m.marked) == 2:
+		return "2 marked. Enter compares them."
+	case len(m.marked) == 1:
+		return "1 marked. Mark another run to compare."
+	default:
+		return "Enter opens a run. Space marks two runs to compare."
+	}
 }
 
 func (m *Model) historySource() source {
-	items := m.filteredRuns()
-	src := source{n: len(items), header: noHeaders}
+	items, headings := m.historyRows()
+	src := source{n: len(items) + len(headings), header: func(i int) bool { return headings[i] != "" }}
 	src.render = func(i, width int, selected bool) string {
-		r := items[i]
-		pin := "  "
-		if r.Pinned {
-			pin = "◆ "
+		if title := headings[i]; title != "" {
+			return quiet.Render(" " + title)
 		}
-		mark := r.ID == m.compareFrom
-		spans := []span{sp(pin, accent), sp(pad(runTime(r.StartedAt), 12), quiet), plain(" ")}
+		r := items[runRowIndex(i, headings)]
+		mark := "  "
+		if slices.Contains(m.marked, r.ID) {
+			mark = "◆ "
+		}
+		method, path := runRoute(r)
+		code := r.Response.Status
+		status, tone := r.Outcome, outcomeStyle(r.Outcome)
 		if r.ScenarioID != "" {
-			spans = append(spans, sp(pad(r.Outcome, 7), outcomeStyle(r.Outcome)), plain(" "), sp("scenario  ", quiet), plain(m.scenarioName(r.ScenarioID)))
-		} else {
-			status := "—"
-			if r.Response.Status != 0 {
-				status = strconv.Itoa(r.Response.Status)
+			method, path = "scenario", m.scenarioName(r.ScenarioID)
+		} else if code != 0 {
+			glyph := "✓"
+			if code >= 400 {
+				glyph = "✕"
 			}
-			spans = append(spans, sp(pad(status, 4), statusStyle(r.Response.Status)), sp(pad(r.Response.Method, 7), methodStyle(r.Response.Method)), plain(" "), plain(shortURL(r.Response.Destination)))
-			if r.Response.Status == 0 {
-				spans = append(spans, plain("  "), sp(r.Outcome, outcomeStyle(r.Outcome)))
-			}
+			status, tone = fmt.Sprintf("%s %d", glyph, code), statusStyle(code)
 		}
-		if mark {
-			spans = append(spans, plain("  "), sp("comparing from here", accentBold))
-		}
+		envWidth, timeWidth := 12, 14
+		pathWidth := max(1, width-2-9-9-envWidth-timeWidth-6)
+		spans := []span{sp(mark, accentBold), sp(pad(clip(status, 9), 9), tone),
+			sp(pad(method, 9), methodStyle(method)), sp(pad(clip(path, pathWidth), pathWidth), bold),
+			plain("  "), sp(pad(clip(m.envName(r.Environment), envWidth), envWidth), quiet),
+			plain("  "), sp(ago(r.StartedAt, time.Now()), quiet)}
 		return row(spans, width, selected)
 	}
-	src.empty = m.noMatch()
-	if len(m.history) == 0 {
-		src.empty = []string{"No runs yet.", "", "Requests you send are kept here."}
+	switch q := m.lists[historyTab].query(); {
+	case q != "":
+		src.empty = []string{"No runs match " + q, quiet.Render("Find looks at endpoint, status and environment.")}
+	default:
+		src.empty = []string{"No runs yet. Send one from 1 Endpoints."}
 	}
 	return src
 }
@@ -893,11 +964,12 @@ func (m *Model) selectedScenario() (project.ScenarioResource, bool) {
 }
 
 func (m *Model) selectedRun() (project.Run, bool) {
-	items := m.filteredRuns()
-	if len(items) == 0 {
+	items, headings := m.historyRows()
+	i := runRowIndex(m.lists[historyTab].cursor, headings)
+	if i < 0 || i >= len(items) {
 		return project.Run{}, false
 	}
-	return items[min(m.lists[historyTab].cursor, len(items)-1)], true
+	return items[i], true
 }
 
 func (m *Model) selectedSchema() (schemaRow, bool) {
