@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/google/uuid"
@@ -867,7 +866,7 @@ func (m *Model) scenarioResult(s project.ScenarioResource) span {
 	if !ok {
 		return sp("not run", quiet)
 	}
-	when := " · " + ago(r.StartedAt, time.Now())
+	when := " · " + ago(r.StartedAt, m.clock())
 	if r.Scenario != nil && r.Scenario.Successful {
 		return sp("✓ passed"+when, okStyle)
 	}
