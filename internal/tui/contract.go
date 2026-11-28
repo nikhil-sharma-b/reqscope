@@ -188,7 +188,7 @@ func (m *Model) contractView(width, height int) []string {
 		selected := i == p.cursor && r.pick
 		gutter := " "
 		if selected {
-			gutter = accent.Render("▌")
+			gutter = accent.Render("›")
 		}
 		var spans []span
 		if r.depth > 0 {

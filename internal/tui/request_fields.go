@@ -624,7 +624,7 @@ func (m *Model) sectionTitle(d *draft, section string, rows []formRow) string {
 			}
 		}
 	}
-	title := bold.Render(section)
+	title := quiet.Render(section)
 	if note != "" {
 		title += "  " + quiet.Render(note)
 	}
@@ -692,7 +692,8 @@ func (m *Model) formLines(d *draft, width, height int, focused bool) []string {
 	if !optional && d.hasOptional() {
 		lines = append(lines, "", m.sectionTitle(d, optionalSection, nil), " "+quiet.Render("none left"))
 	}
-	if note := m.formNote(d, rows); note != "" {
+	// Notes about the form are for the pane with focus.
+	if note := m.formNote(d, rows); note != "" && focused {
 		lines = append(lines, "")
 		for _, line := range wrap(note, width-1) {
 			lines = append(lines, " "+quiet.Render(line))
@@ -757,19 +758,19 @@ func (m *Model) bodyExtra(d *draft, width, height int) []string {
 	return out
 }
 
+// formRowLine is one FieldRow: a muted 16-cell label and the value. The
+// selected row has the selection fill from the pane's edge and an accent
+// label, and no marker glyph: the cursor is the row.
 func (m *Model) formRowLine(d *draft, r formRow, current, selected bool, width int) string {
-	gutter := " "
-	if selected {
-		gutter = accent.Render("▌")
-	}
+	gutter := row([]span{plain(" ")}, 1, selected)
 	editing := current && d.editing != nil
 	label := r.label
 	if r.kind == rowAdd {
 		label = "+ add"
 	}
-	labelStyle := lipglossPlain
-	if r.kind == rowOptional || r.kind == rowAdd {
-		labelStyle = quiet
+	labelStyle := quiet
+	if selected {
+		labelStyle = accent
 	}
 	spans := []span{sp(pad(label, fieldLabel)+" ", labelStyle)}
 	if editing {
@@ -831,22 +832,37 @@ func (m *Model) bodySpans(d *draft, r formRow) []span {
 func (m *Model) requestView(width, height int) []string {
 	d := m.req
 	lines := append(m.requestLine(d, width), "")
+	// A gate that stops the send is a blocking Notice above the panes, and
+	// holds the focus: neither pane is focused under it.
+	gate, stopped := m.inlineGate(d)
+	if stopped {
+		title, text, below, _ := gate.notice(m, width-2)
+		lines = append(lines, noticeBox(title, text, width, badStyle)...)
+		if len(below) > 0 {
+			lines = append(lines, "")
+			for _, l := range below {
+				lines = append(lines, " "+l)
+			}
+			lines = append(lines, "")
+		}
+	}
 	height -= len(lines)
+	formFocus, respFocus := !m.respFocus && !stopped, m.respFocus && !stopped
 	form := func(w int, focused bool) []string {
-		return drawPane(pane{title: "Request", other: m.otherPane("Response"), lines: m.formLines(d, w-4, height-2, focused), focused: focused}, w, height)
+		return drawPane(pane{title: "Request", other: m.otherPane("Response"), lines: m.formLines(d, w-3, height-2, focused), focused: focused, flush: true}, w, height)
 	}
 	response := func(w int, focused bool) []string {
 		body, scroll := m.responseLines(d, w-4, height-2)
 		return drawPane(pane{title: "Response" + m.responseState(d, scroll), other: m.otherPane("Request"), lines: body, scroll: scroll, rangeInTitle: true, focused: focused}, w, height)
 	}
 	if width >= splitWidth {
-		left := width * 52 / 100
-		return append(lines, join(height, form(left, !m.respFocus), response(width-left, m.respFocus))...)
+		left, right := split(width)
+		return append(lines, join(height, form(left, formFocus), block(nil, 1, height), response(right, respFocus))...)
 	}
 	if m.respFocus {
-		return append(lines, response(width, true)...)
+		return append(lines, response(width, respFocus)...)
 	}
-	return append(lines, form(width, true)...)
+	return append(lines, form(width, formFocus)...)
 }
 
 // filledPath is the request's path with the path inputs typed so far.
@@ -891,6 +907,10 @@ func (m *Model) requestHints() []string {
 	}
 	h := func(key, label string, tone hintTone) string { return m.hint(key, label, tone) }
 	focus, back := m.keyName(actFocus), "esc"
+	if gate, ok := m.inlineGate(d); ok {
+		_, _, _, hints := gate.notice(m, m.width-2)
+		return hints
+	}
 	switch {
 	case m.editorWait != nil:
 		return []string{h(back, "stop waiting", hintPrimary)}

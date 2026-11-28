@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/nikhil-sharma-b/reqscope/internal/project"
 )
 
@@ -37,6 +38,76 @@ func (m *Model) activeGate() *gate {
 		return m.gate
 	}
 	return nil
+}
+
+// noticeGate is a gate drawn as a blocking Notice above the request's
+// panes (G1–G6): its title and text in a bordered box, and what to answer
+// with under it.
+type noticeGate interface {
+	notice(m *Model, width int) (title string, text, below, hints []string)
+}
+
+// inlineGate is the gate on screen when it stops d's send and draws as a
+// Notice on the request screen rather than as an overlay.
+func (m *Model) inlineGate(d *draft) (noticeGate, bool) {
+	g := m.activeGate()
+	if g == nil || d == nil || g.key != d.key || g.notSent == "" || m.screen != requestScreen || m.req != d {
+		return nil, false
+	}
+	n, ok := g.modal.(noticeGate)
+	return n, ok
+}
+
+// noticeBox is a blocking Notice across width: the tone's glyph and the
+// title in the tone, then the text muted, two cells in from the border.
+func noticeBox(title string, text []string, width int, tone lipglossStyle) []string {
+	inner := width - 2
+	side := tone.Render("│")
+	line := func(s string) string { return side + "  " + pad(s, inner-3) + " " + side }
+	out := []string{tone.Render("╭" + strings.Repeat("─", inner) + "╮"), line(tone.Bold(true).Render(clip("▲ "+title, inner-3)))}
+	for _, t := range text {
+		for _, l := range wrapStyled(t, inner-3) {
+			out = append(out, line(quiet.Render(ansi.Strip(l))))
+		}
+	}
+	return append(out, tone.Render("╰"+strings.Repeat("─", inner)+"╯"))
+}
+
+// leadText is lines up to the first blank one: what a Notice says before
+// the detail an overlay would repeat.
+func leadText(lines []string) []string {
+	for i, l := range lines {
+		if l == "" {
+			return lines[:i]
+		}
+	}
+	return lines
+}
+
+func (c *confirmModal) notice(m *Model, width int) (string, []string, []string, []string) {
+	_, _, hints := c.content(m, width, 10)
+	return c.title, leadText(c.lines), nil, hints
+}
+
+func (c *choiceModal) notice(m *Model, width int) (string, []string, []string, []string) {
+	var below []string
+	for i, o := range c.options {
+		below = append(below, o.inset(i == c.cursor, width, true)...)
+	}
+	esc := c.escLabel
+	if esc == "" {
+		esc = "cancel"
+	}
+	return c.title, c.lines, below, []string{hint("enter", "choose"), hint("↑↓", "move"), hint("esc", esc)}
+}
+
+func (t *typedNameModal) notice(m *Model, width int) (string, []string, []string, []string) {
+	_, _, hints := t.content(m, width, 10)
+	value := t.input.view(width-fieldLabel-6, true)
+	if t.mismatch {
+		value += "  " + badStyle.Render("✕ does not match "+t.name)
+	}
+	return t.title, leadText(t.lines), []string{"   " + quiet.Render(pad("environment", fieldLabel)+" ") + value}, hints
 }
 
 // gateNote is what the response pane says while d waits at a gate.

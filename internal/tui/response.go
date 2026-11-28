@@ -140,7 +140,7 @@ func (m *Model) responseLines(d *draft, width, height int) ([]string, scrollInfo
 	case d.naming != nil:
 		return append(lines, m.namingNote(d)...), scrollInfo{}
 	case m.gateNote(d) != "":
-		return append(lines, warnStyle.Render(clip(m.gateNote(d), width))), scrollInfo{}
+		return append(lines, quiet.Render(clip(m.gateNote(d), width))), scrollInfo{}
 	case d.exchange == nil && m.busy != nil:
 		return append(lines, quiet.Render("Preparing the request…")), scrollInfo{}
 	case d.exchange == nil:
@@ -245,9 +245,9 @@ func (m *Model) responseLines(d *draft, width, height int) ([]string, scrollInfo
 		foot = m.contractLines(d, width)
 	}
 	// The contract result stays in view; a long one gives way to the body
-	// before the body disappears.
-	if len(foot) > 0 && height-len(head)-len(foot)-1 < 3 {
-		foot = foot[:1]
+	// before the body disappears, keeping its heading and verdict.
+	if len(foot) > 2 && height-len(head)-len(foot)-1 < 3 {
+		foot = foot[:2]
 	}
 	room := max(1, height-len(head))
 	if len(foot) > 0 {
@@ -259,7 +259,13 @@ func (m *Model) responseLines(d *draft, width, height int) ([]string, scrollInfo
 		out = append(out, clip(jsonLine(body[i]), width))
 	}
 	if len(foot) > 0 {
-		for len(out) < height-len(foot) {
+		// A body that fits has the contract right under it; a longer one
+		// scrolls above the contract, which keeps the bottom of the pane.
+		if len(body) > room {
+			for len(out) < height-len(foot) {
+				out = append(out, "")
+			}
+		} else if out[len(out)-1] != "" {
 			out = append(out, "")
 		}
 		out = append(out, foot...)
@@ -341,27 +347,29 @@ func failureFlash(f *project.TransportFailure) string {
 
 // contractLines are the contract result under the body: one summary line,
 // then each mismatch or rule that was not validated.
+// contractLines is the Contract section under a response: its heading, the
+// verdict with a glyph that reads without colour, then each mismatch as
+// FieldRows.
 func (m *Model) contractLines(d *draft, width int) []string {
 	ex := d.exchange
-	label := bold.Render("Contract") + "  "
 	c := ex.Contract
-	var out []string
+	out := []string{section("Contract")}
 	switch {
 	case c == nil && d.request.EndpointID == "":
-		out = append(out, label+quiet.Render(clip("No contract for this request, so nothing was checked.", width-10)))
+		out = append(out, quiet.Render(clip("No contract for this request, so nothing was checked.", width)))
 	case c == nil:
-		out = append(out, label+quiet.Render(clip("Not checked: the contract was not available.", width-10)))
+		out = append(out, quiet.Render(clip("Not checked: the contract was not available.", width)))
 	default:
 		glyph, style, text, detail := m.contractSummary(d, c)
-		verdict := label + style.Render(glyph+" "+text)
+		verdict := style.Bold(true).Render(glyph + " " + text)
 		if room := width - ansi.StringWidth(verdict); ansi.StringWidth(" — "+detail) <= room {
 			out = append(out, verdict+quiet.Render(" — "+detail))
 		} else {
-			out = append(out, verdict, quiet.Render(clip(pad("", 12)+"— "+detail, width)))
+			out = append(out, verdict, quiet.Render(clip("— "+detail, width)))
 		}
 		names := m.schemaNamer(d, c)
 		row := func(name, value string, style lipglossStyle) string {
-			return "  " + quiet.Render(pad(name, 10)) + style.Render(clip(value, max(1, width-12)))
+			return quiet.Render(pad(name, fieldLabel)+" ") + style.Render(clip(value, max(1, width-fieldLabel-1)))
 		}
 		shown := 0
 	mismatches:
@@ -371,7 +379,7 @@ func (m *Model) contractLines(d *draft, width int) []string {
 					continue
 				}
 				if shown == 2 {
-					out = append(out, "  "+quiet.Render(fmt.Sprintf("+%d more", c.Mismatches()-shown)))
+					out = append(out, quiet.Render(fmt.Sprintf("+%d more", c.Mismatches()-shown)))
 					break mismatches
 				}
 				expected := x.Expected
@@ -383,7 +391,7 @@ func (m *Model) contractLines(d *draft, width int) []string {
 			}
 		}
 		if len(c.NotValidated) > 0 {
-			out = append(out, "  "+warnStyle.Render("not validated"))
+			out = append(out, warnStyle.Render("not validated"))
 			var rules []string
 			column := 0
 			for _, g := range c.NotValidated[:min(4, len(c.NotValidated))] {
@@ -398,10 +406,10 @@ func (m *Model) contractLines(d *draft, width int) []string {
 				column = min(32, max(column, ansi.StringWidth(rule)))
 			}
 			for i, rule := range rules {
-				out = append(out, "  "+clip(pad(clip(rule, column), column)+"  "+quiet.Render(c.NotValidated[i].Reason), width-2))
+				out = append(out, clip(pad(clip(rule, column), column)+"  "+quiet.Render(c.NotValidated[i].Reason), width))
 			}
 			if more := len(c.NotValidated) - len(rules); more > 0 {
-				out = append(out, "  "+quiet.Render(fmt.Sprintf("+%d more", more)))
+				out = append(out, quiet.Render(fmt.Sprintf("+%d more", more)))
 			}
 		}
 	}

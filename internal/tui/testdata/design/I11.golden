@@ -1,0 +1,36 @@
+ petstore-api  1 Endpoints  2 History  3 Scenarios                  sends to  ● staging  https://staging.petstore.io/v2 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                              Refresh petstore from petstore.io                                                         
+                              https://petstore.io/specs/petstore.yaml · 2.0.1 → 2.1.0                                   
+                                                                                                                        
+                              + 2 added                                                                                 
+                                + POST    /pets/{petId}/photos                                                          
+                                + GET     /pets/{petId}/photos                                                          
+                                                                                                                        
+                              − 1 removed                                                                               
+                                − DELETE  /stores/{storeId}                                                             
+                                                                                                                        
+                              ~ 2 changed                                                                               
+                                ~ GET     /pets          limit is now required                                          
+                                ~ PUT     /pets/{petId}  body adds tag (optional)                                       
+                                                                                                                        
+                              ℹ Saved inputs are kept                                                                   
+                              5 saved requests and 2 scenarios keep their values.                                       
+                              1 saved request uses DELETE /stores/{storeId}; it stays,                                  
+                              marked missing, until you delete it.                                                      
+                                                                                                                        
+                              › Keep the current spec                                                                   
+                                Apply refresh — removes 1 operation                                                     
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+ enter choose    ↑↓ move    esc back                                                                                    

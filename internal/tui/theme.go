@@ -132,10 +132,12 @@ func applyTheme(th Theme, d display) {
 	keyStyle = accentBold
 	bold = paint(th.Text).Bold(true)
 	okStyle, warnStyle, badStyle, infoStyle = paint(th.OK), paint(th.Warn), paint(th.Danger), paint(th.Info)
-	getStyle = infoStyle.Bold(true)
-	postStyle = okStyle.Bold(true)
+	// Methods take the design's tokens: reads ok, creates info, changes
+	// warn, deletes danger.
+	getStyle = okStyle.Bold(true)
+	postStyle = infoStyle.Bold(true)
 	putStyle = warnStyle.Bold(true)
-	patchStyle = accentBold
+	patchStyle = warnStyle.Bold(true)
 	delStyle = badStyle.Bold(true)
 	neutralStyle = quiet.Bold(true)
 	selBG = selectedStyle(lipgloss.NewStyle())
@@ -279,6 +281,9 @@ type pane struct {
 	// rangeInTitle is set when the title already says which lines show.
 	rangeInTitle bool
 	focused      bool
+	// flush starts the lines right inside the left edge, for lists whose
+	// first column is the › marker; other panes keep one cell of padding.
+	flush bool
 }
 
 // scrollInfo is where a scrolled pane is: its first visible line, how many
@@ -315,8 +320,8 @@ func (s scrollInfo) track(i, n int) string {
 }
 
 // drawPane draws p as exactly width × height: a title row set into the top
-// edge, the scroll range at its right end, and a one-cell track inside the
-// right edge when the content scrolls.
+// edge in line with the content, the scroll range at its right end, and a
+// one-cell track inside the right edge when the content scrolls.
 func drawPane(p pane, width, height int) []string {
 	if width < 6 || height < 3 {
 		return block(p.lines, width, height)
@@ -334,8 +339,8 @@ func drawPane(p pane, width, height int) []string {
 		title += "  " + faint.Render(p.other)
 	}
 	title = clip(title, max(1, inner-4))
-	top := edge.Render("╭─ ") + title + " "
-	used := 4 + ansi.StringWidth(title)
+	top := edge.Render("╭─") + title + " "
+	used := 3 + ansi.StringWidth(title)
 	note := p.scroll.note()
 	if p.rangeInTitle {
 		note = ""
@@ -347,11 +352,23 @@ func drawPane(p pane, width, height int) []string {
 		top += edge.Render(strings.Repeat("─", max(0, inner-used+1)) + "╮")
 	}
 	rows := height - 2
-	body := block(p.lines, inner-2, rows)
+	lead, room := " ", inner-2
+	if p.flush {
+		lead, room = "", inner-1
+	}
+	// The track takes the last column only while there is more to scroll to.
+	if !p.scroll.scrolls() {
+		room++
+	}
+	body := block(p.lines, room, rows)
 	out := []string{top}
 	side := edge.Render("│")
 	for i, line := range body {
-		out = append(out, side+" "+line+p.scroll.track(i, rows)+side)
+		track := ""
+		if p.scroll.scrolls() {
+			track = p.scroll.track(i, rows)
+		}
+		out = append(out, side+lead+line+track+side)
 	}
 	return append(out, edge.Render("╰"+strings.Repeat("─", inner)+"╯"))
 }
@@ -381,6 +398,13 @@ func scrollPos(scroll, height, total int) string {
 	}
 	last := min(total, scroll+height)
 	return keyStyle.Render(arrows) + " " + quiet.Render(strconv.Itoa(scroll+1)+"–"+strconv.Itoa(last)+" of "+strconv.Itoa(total))
+}
+
+// split divides width between two panes with one blank column between
+// them: 59 and 60 at the reference width of 120.
+func split(width int) (left, right int) {
+	left = (width - 1) / 2
+	return left, width - left - 1
 }
 
 // join lays rectangles of equal height side by side.

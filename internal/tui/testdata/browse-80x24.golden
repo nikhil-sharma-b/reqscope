@@ -1,11 +1,11 @@
- Petstore  1 Endpoints  2  3          ● staging https://staging.petstore.dev/v2
+ Petstore  1 Endpoints  2  3         ● staging  https://staging.petstore.dev/v2 
 ────────────────────────────────────────────────────────────────────────────────
-╭─ Endpoints 3  tab › Preview ─────────────────────────────────────────────────╮
-│  pets                                                                        │
-│ ▌GET     /pets          List all pets                                        │
-│  POST    /pets          Add a pet to the store                               │
-│  PUT     /pets/{petId}  Find a pet by ID                                     │
+╭─Endpoints 3  tab › Preview ──────────────────────────────────────────────────╮
 │                                                                              │
+│ pets                                                                         │
+│›  GET     /pets                List all pets                                 │
+│   POST    /pets                Add a pet to the store                        │
+│   PUT     /pets/{petId}        Find a pet by ID                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -21,4 +21,4 @@
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- enter open request   / find   e environment   ? all keys                       
+ enter open request    / find    e environment    ? all keys                    

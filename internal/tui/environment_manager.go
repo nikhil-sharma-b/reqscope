@@ -264,7 +264,7 @@ func (em *environmentManager) content(m *Model, width, height int) (string, []st
 		selected := i == min(cursor, len(rows)-1)
 		if selected {
 			selectedLine, selectedNote = len(lines), r.note != ""
-			gutter = "▌ "
+			gutter = "› "
 		}
 		if r.production {
 			style = badStyle.Bold(true)

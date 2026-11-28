@@ -695,7 +695,8 @@ func (m *Model) View() tea.View {
 	default:
 		lines = m.workspaceView(width, height)
 	}
-	if c, ok := m.modal.(*choiceModal); m.modal != nil && m.environmentForm() == nil && (!m.tooSmall() || ok && c.quitting()) {
+	_, inline := m.inlineGate(m.req)
+	if c, ok := m.modal.(*choiceModal); m.modal != nil && m.environmentForm() == nil && !(inline && !m.tooSmall()) && (!m.tooSmall() || ok && c.quitting()) {
 		lines = m.overlay(lines, width, height)
 	}
 	content := toASCII(m.credentials.Sanitize(strings.Join(lines, "\n")))
@@ -705,7 +706,7 @@ func (m *Model) View() tea.View {
 	// palette leaves both to the terminal.
 	v.BackgroundColor, v.ForegroundColor = themeGround()
 	if m.root != "" && m.credErr == nil {
-		v.WindowTitle = m.credentials.Sanitize(m.data.snapshot.Manifest.Name) + " — reqscope"
+		v.WindowTitle = m.credentials.Sanitize(m.data.snapshot.Manifest.Name) + " — Reqscope"
 	}
 	return v
 }
@@ -774,7 +775,7 @@ func (m *Model) header(width int) []string {
 	case production:
 		chip, urlStyle = prod.Render("▲ PRODUCTION"), badStyle
 	default:
-		chip = okStyle.Render("●") + " " + bold.Render(e.Name)
+		chip = infoBadge.Render("● " + e.Name)
 	}
 	if hasEnv {
 		url, problem = m.baseURL(e)
@@ -800,7 +801,7 @@ func (m *Model) header(width int) []string {
 	}
 	line := func(left, right string) string {
 		gap := width - 2 - ansi.StringWidth(left) - ansi.StringWidth(right)
-		return " " + left + strings.Repeat(" ", max(1, gap)) + right
+		return pad(" "+left+strings.Repeat(" ", max(1, gap))+right, width)
 	}
 	fits := func(left, right string) bool {
 		return ansi.StringWidth(left)+ansi.StringWidth(right)+3 <= width
@@ -945,21 +946,30 @@ func (m *Model) hint(key, label string, tone hintTone) string {
 	return k + " " + faint.Render(label)
 }
 
-// hintBar is the last row: at most four hints for what has focus, with ? to
-// close them, and one message on the right. A message wins over hints, which
-// drop from the right; ? never drops.
+// hintBar is the last row: at most four hints for what has focus, ? last
+// when there is room for it among the four, and one message on the right.
+// A message wins over hints, which drop from the right; ? never drops.
 func (m *Model) hintBar(width int) string {
+	hints := m.footerHints()
 	var help []string
-	if k := m.keys.key(actHelp); k != "" {
+	// A blocking Notice holds the keys; ? waits until it is answered.
+	_, stopped := m.inlineGate(m.req)
+	if k := m.keys.key(actHelp); k != "" && len(hints) < maxHints && !stopped {
 		help = []string{m.hint(k, "all keys", hintPlain)}
 	}
-	return m.composeBar(m.footerHints(), help, width)
+	return m.composeBar(hints, help, width)
 }
+
+// maxHints is how many hints the hint bar shows, ? included.
+const maxHints = 4
 
 // composeBar lays out hints, then help, then the message on the right.
 func (m *Model) composeBar(hints, help []string, width int) string {
 	return composeBarMessage(hints, help, width, m.message())
 }
+
+// hintGap separates hints in the hint bar.
+const hintGap = "    "
 
 func composeBarMessage(hints, help []string, width int, msg string) string {
 	compose := func(left, msg string) string {
@@ -970,7 +980,7 @@ func composeBarMessage(hints, help []string, width int, msg string) string {
 		return " " + left + strings.Repeat(" ", max(1, gap)) + msg + " "
 	}
 	for n := len(hints); n >= 0; n-- {
-		left := strings.Join(append(hints[:n:n], help...), "   ")
+		left := strings.Join(append(hints[:n:n], help...), hintGap)
 		need := ansi.StringWidth(left) + 2
 		if msg != "" {
 			need += ansi.StringWidth(msg) + 3

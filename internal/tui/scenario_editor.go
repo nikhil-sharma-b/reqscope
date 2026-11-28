@@ -744,7 +744,7 @@ func (m *Model) scenarioEditorView(width, height int) []string {
 		gutter := "  "
 		selected := i == e.cursor
 		if selected {
-			gutter = "▌ "
+			gutter = "› "
 		}
 		if i == e.moving {
 			gutter = "≡ "
@@ -775,7 +775,7 @@ func (m *Model) scenarioEditorView(width, height int) []string {
 	}
 	add := "  "
 	if e.cursor >= len(steps) && e.moving < 0 {
-		add = "▌ "
+		add = "› "
 	}
 	lines = append(lines, row([]span{sp(add, accent), plain("    "), sp("Add step…", quiet)}, w, e.cursor >= len(steps) && e.moving < 0))
 	if values := m.valueLines(normalized, w); len(values) > 0 {

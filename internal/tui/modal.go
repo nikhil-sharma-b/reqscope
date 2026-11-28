@@ -32,7 +32,7 @@ func (m *Model) modalBox(width, height int) []string {
 		body = body[:maxBody]
 	}
 	border := accent
-	top := border.Render("╭─ ") + bold.Render(clip(title, inner-4)) + " "
+	top := border.Render("╭─") + bold.Render(clip(title, inner-4)) + " "
 	top += border.Render(strings.Repeat("─", max(0, inner-ansi.StringWidth(ansi.Strip(top))+1)) + "╮")
 	lines := []string{top}
 	side := border.Render("│")
@@ -48,7 +48,7 @@ func (m *Model) modalBox(width, height int) []string {
 	// scroll position sits in it: neither can be read as part of the body.
 	if len(hints) > 0 {
 		lines = append(lines, border.Render("├")+edgeNote(pos, inner, ruleStyle)+border.Render("┤"))
-		lines = append(lines, side+" "+pad(strings.Join(hints, "   "), inner-2)+" "+side)
+		lines = append(lines, side+" "+pad(strings.Join(hints, hintGap), inner-2)+" "+side)
 		pos = ""
 	}
 	lines = append(lines, border.Render("╰")+edgeNote(pos, inner, border)+border.Render("╯"))
@@ -341,7 +341,7 @@ func (p *pickerModal) content(m *Model, width, height int) (string, []string, []
 		}
 		gutter := " "
 		if i == p.cursor {
-			gutter = accent.Render("▌")
+			gutter = accent.Render("›")
 		}
 		line := gutter + row(spans, width-keyWidth-2, i == p.cursor)
 		if keyWidth > 0 {

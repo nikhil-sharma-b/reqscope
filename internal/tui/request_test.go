@@ -52,7 +52,7 @@ func saveCase(t *testing.T, root, name string, d project.RequestDraft) project.C
 	return c
 }
 
-func TestProductionSendAsksFirstAndHidesTheDraft(t *testing.T) {
+func TestProductionSendAsksFirst(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; io.WriteString(w, "searchable response") }))
 	defer server.Close()
@@ -70,7 +70,8 @@ func TestProductionSendAsksFirstAndHidesTheDraft(t *testing.T) {
 	press(m, "n")
 	typeText(m, "/?token=ordinary")
 	press(m, "enter", "s")
-	wantScreen(t, m, "Send this request to production?", "GET  "+server.URL)
+	wantScreen(t, m, "Send this request to production?", "It only reads data. Press y to send or esc to cancel.", server.URL)
+	rejectScreen(t, m, "? all keys")
 	press(m, "esc")
 	wantScreen(t, m, "Not sent")
 	if calls != 0 {

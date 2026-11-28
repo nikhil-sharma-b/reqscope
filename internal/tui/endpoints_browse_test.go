@@ -176,7 +176,7 @@ func TestFindCountsMatchesFiltersByVerbAndRecovers(t *testing.T) {
 	// E4: typing a verb finds by method.
 	// One key at a time: a burst reading "delete" is the Delete key.
 	press(m, "/", "d", "e", "l", "e", "t", "e")
-	wantScreen(t, m, "Endpoints 2 of 6", "/pets/{petId}", "/store/orders/{orderId}")
+	wantScreen(t, m, "Endpoints 2 of 6", "/pets/{petId}", "/store/orders/{orde…")
 	rejectScreen(t, m, "List pets", "Place an order")
 	press(m, "esc")
 	// E5: no matches shows one recovery line, and esc clears.

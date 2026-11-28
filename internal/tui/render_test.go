@@ -154,7 +154,7 @@ func TestSelectionKeepsMethodColoursAndStaysOnScreen(t *testing.T) {
 	view := m.View().Content
 	selectedLine := ""
 	for _, line := range strings.Split(view, "\n") {
-		if strings.Contains(ansi.Strip(line), "▌") {
+		if strings.Contains(ansi.Strip(line), "│› ") {
 			selectedLine = line
 		}
 	}
@@ -249,7 +249,7 @@ func TestPreviewTakesFocusAndScrolls(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
 	screen := func() string { return ansi.Strip(m.View().Content) }
 	keyPress(m, "tab")
-	if !strings.Contains(screen(), "1–19 of 29") {
+	if !strings.Contains(screen(), "1–19 of 30") {
 		t.Fatalf("a short window should hide part of the preview:\n%s", screen())
 	}
 	first := screen()
@@ -268,11 +268,11 @@ func TestPreviewTakesFocusAndScrolls(t *testing.T) {
 	// Narrow windows show the preview on its own.
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	keyPress(m, "tab")
-	if s := screen(); strings.Contains(s, "╭─ Endpoints") || !strings.Contains(s, "POST /pets  tab › Endpoints") {
+	if s := screen(); strings.Contains(s, "╭─Endpoints") || !strings.Contains(s, "POST /pets  tab › Endpoints") {
 		t.Fatalf("narrow preview should replace the list:\n%s", s)
 	}
 	keyPress(m, "tab")
-	if !strings.Contains(screen(), "╭─ Endpoints") {
+	if !strings.Contains(screen(), "╭─Endpoints") {
 		t.Fatalf("tab should return to the list:\n%s", screen())
 	}
 }

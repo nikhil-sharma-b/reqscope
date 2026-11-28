@@ -494,7 +494,7 @@ func (m *Model) requestAction(id action) (bool, tea.Cmd) {
 		m.attachFile(d, "")
 	case actFind:
 		if d.exchange == nil {
-			m.say("Nothing to search yet")
+			m.say("Nothing to search yet. Send the request, then search its response.")
 			return true, nil
 		}
 		if d.find == nil {
@@ -504,9 +504,9 @@ func (m *Model) requestAction(id action) (bool, tea.Cmd) {
 	case actCopy:
 		switch {
 		case d.exchange == nil:
-			m.say("Nothing to copy yet")
+			m.say("Nothing to copy yet. Send the request, then copy its body.")
 		case d.exchange.Binary || d.exchange.BodyWithheld:
-			m.say("This body cannot be copied")
+			m.say("A binary body cannot be copied as text")
 		default:
 			m.ok("Copied the response body")
 			return true, tea.SetClipboard(d.exchange.Body)
@@ -526,7 +526,7 @@ func (m *Model) requestAction(id action) (bool, tea.Cmd) {
 		m.say("Request cleared")
 	case actReloadCase:
 		if d.caseRes == nil {
-			m.say("This is not a saved request")
+			m.say("Only a saved request can be reloaded")
 			return true, nil
 		}
 		current, err := project.GetCase(m.root, d.caseRes.ID)
@@ -1336,7 +1336,7 @@ func (f *fileModal) content(m *Model, width, height int) (string, []string, []st
 		}
 		gutter := " "
 		if i == f.cursor {
-			gutter = accent.Render("▌")
+			gutter = accent.Render("›")
 		}
 		body = append(body, gutter+row([]span{sp(name, style)}, width-1, i == f.cursor))
 	}

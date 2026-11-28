@@ -285,7 +285,7 @@ func TestHistoryPinViewAndCompare(t *testing.T) {
 	b, _ := project.SendCase(context.Background(), root, "staging", c.ID, nil, project.SendOptions{})
 	m := newModel(t, root, 160, 50)
 	press(m, "2")
-	wantScreen(t, m, "2 runs", "failed")
+	wantScreen(t, m, "History 2", "✕ ---")
 	press(m, ":", "down", "enter")
 	wantScreen(t, m, "Pinned", "Recent")
 	run, _ := project.GetRun(root, b.RunID)

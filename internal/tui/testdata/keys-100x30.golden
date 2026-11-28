@@ -1,11 +1,11 @@
- Petstore  ╭─ Keys · Endpoints ─────────────────────────────────────────────────────────╮ore.dev/v2
+ Petstore  ╭─Keys · Endpoints ──────────────────────────────────────────────────────────╮ore.dev/v2 
 ───────────│                                                                            │───────────
-╭─ Endpoint│ This screen                                                                │──────────╮
-│  pets    │   tab          Switch between the two panes                                │          │
-│ ▌GET     │   enter        Open the selection                                          │          │
-│  POST    │   /            Find in the list                                            │          │
-│  PUT     │   i            Import an OpenAPI file or Swagger URL                       │          │
-│          │   n            Start a blank request                                       │          │
+╭─Endpoints│ This screen                                                                │──────────╮
+│          │   tab          Switch between the two panes                                │          │
+│ pets     │   enter        Open the selection                                          │          │
+│›  GET    │   /            Find in the list                                            │          │
+│   POST   │   i            Import an OpenAPI file or Swagger URL                       │          │
+│   PUT    │   n            Start a blank request                                       │          │
 │          │   R            Refresh the API source and review the changes               │          │
 │          │   u            Copy the full URL for the active environment; empty path    │          │
 │          │                inputs stay as {name}                                       │          │
@@ -25,6 +25,6 @@
 │          │   G  end       Jump to the bottom                                          │          │
 │          │   ctrl+d  pgd… Page down                                                   │          │
 │          ├───────────────────────────────────────────────────────────── ↓ 1–24 of 29 ─┤          │
-│          │ j/k scroll   esc close                                                     │          │
+│          │ j/k scroll    esc close                                                    │          │
 ╰──────────╰────────────────────────────────────────────────────────────────────────────╯──────────╯
- enter open request   / find   e environment   ? all keys                                           
+ enter open request    / find    e environment    ? all keys                                        

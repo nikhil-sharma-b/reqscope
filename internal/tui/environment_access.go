@@ -91,7 +91,7 @@ func (m *Model) originApprovalForm(envs []project.Resource, back modal) *formMod
 			return nil, project.Fail("invalid_input", "enter only the scheme, host and optional port")
 		}
 		if m.credentials.Sanitize(origin) != origin {
-			return nil, project.Fail("invalid_input", "origin contains a protected credential")
+			return nil, project.Fail("invalid_input", "the origin contains a protected credential; enter only the scheme, host and optional port")
 		}
 		env := scope.value()
 		lines := []string{origin, "Allows spec imports for this project on this machine."}

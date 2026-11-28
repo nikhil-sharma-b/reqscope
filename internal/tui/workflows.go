@@ -21,7 +21,7 @@ func (m *Model) caseAction(id action) (bool, tea.Cmd) {
 	}
 	c, ok := m.selectedCase()
 	if !ok {
-		m.say("No saved request selected")
+		m.say("Select a saved request first")
 		return true, nil
 	}
 	switch id {
@@ -56,7 +56,7 @@ func (m *Model) editCaseDetails(c project.CaseResource) tea.Cmd {
 			return nil, err
 		}
 		if next.ID != c.ID {
-			return nil, project.Fail("invalid_input", "the id cannot change")
+			return nil, project.Fail("invalid_input", "the id cannot change; put the original id back")
 		}
 		if err := project.ValidateCase(next); err != nil {
 			return nil, err
@@ -92,7 +92,7 @@ func (m *Model) scenarioAction(id action) (bool, tea.Cmd) {
 	}
 	s, ok := m.selectedScenario()
 	if !ok {
-		m.say("No scenario selected")
+		m.say("Select a scenario first")
 		return true, nil
 	}
 	switch id {
@@ -192,7 +192,7 @@ func (m *Model) historyAction(id action) (bool, tea.Cmd) {
 	}
 	r, ok := m.selectedRun()
 	if !ok {
-		m.say("No run selected")
+		m.say("Select a run first")
 		return true, nil
 	}
 	switch id {

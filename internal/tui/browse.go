@@ -30,31 +30,34 @@ func (m *Model) browseView(width, height int) []string {
 	// matches nothing, so the person sees the find, not a missing pane.
 	hasPreview := m.listLen() > 0 || m.place == endpointsPlace && !m.importFirst()
 	list := func(w int, focused bool) []string {
-		lines := m.listView(w-4, height-2)
+		lines := m.listView(w-3, height-2, focused)
 		l := &m.lists[m.place]
 		other := ""
 		if hasPreview && m.place != historyPlace && !(m.place == endpointsPlace && m.schemas) {
 			other = m.otherPane("Preview")
 		}
 		return drawPane(pane{title: title, count: m.paneCount(), other: other, lines: lines,
-			scroll: scrollInfo{l.offset, l.page, m.listLen()}, focused: focused}, w, height)
+			scroll: scrollInfo{l.offset, l.page, m.listLen()}, focused: focused, flush: true}, w, height)
 	}
 	preview := func(w int, focused bool) []string {
 		body, scroll := m.detailLines(w-4, height-2)
 		return drawPane(pane{title: m.previewTitle(), other: m.otherPane(title), lines: body, scroll: scroll, focused: focused}, w, height)
 	}
+	if m.place == historyPlace {
+		return m.historyView(width, height)
+	}
 	// Schemas are a list to pick from; each opens in the contract viewer.
-	if m.place == historyPlace || m.place == endpointsPlace && m.schemas {
+	if m.place == endpointsPlace && m.schemas {
 		return list(width, true)
 	}
 	// Below the split width one pane shows at a time: whichever has focus.
 	// Scenarios are short, so their steps show under the list instead (N8).
 	if width < splitWidth && m.place == scenariosPlace && !m.detailFocus && m.listLen() > 0 {
 		top := min(height/2, m.listLen()+4)
-		listLines := m.listView(width-4, top-2)
+		listLines := m.listView(width-3, top-2, true)
 		l := &m.lists[m.place]
 		upper := drawPane(pane{title: title, count: m.paneCount(), lines: listLines,
-			scroll: scrollInfo{l.offset, l.page, m.listLen()}, focused: true}, width, top)
+			scroll: scrollInfo{l.offset, l.page, m.listLen()}, focused: true, flush: true}, width, top)
 		body, _ := m.detailLines(width-4, height-top-2)
 		return append(upper, drawPane(pane{title: m.previewTitle(), lines: body}, width, height-top)...)
 	}
@@ -64,8 +67,8 @@ func (m *Model) browseView(width, height int) []string {
 		}
 		return list(width, true)
 	}
-	listWidth := max(44, width*46/100)
-	return join(height, list(listWidth, !m.detailFocus), preview(width-listWidth, m.detailFocus))
+	left, right := split(width)
+	return join(height, list(left, !m.detailFocus), block(nil, 1, height), preview(right, m.detailFocus))
 }
 
 // paneCount follows the list's title: how many it holds, and during a find
@@ -104,8 +107,16 @@ func (m *Model) detailLines(width, height int) ([]string, scrollInfo) {
 	return lines[m.detailScroll:], scrollInfo{m.detailScroll, height, len(lines)}
 }
 
-// previewLines describes the selection in full on wide screens.
+// previewLines describes the selection in full on wide screens, a blank
+// row under the pane's title first.
 func (m *Model) previewLines(width int) []string {
+	if lines := m.previewContent(width); len(lines) > 0 {
+		return append([]string{""}, lines...)
+	}
+	return nil
+}
+
+func (m *Model) previewContent(width int) []string {
 	if m.listLen() == 0 {
 		if m.place == endpointsPlace && !m.schemas && !m.importFirst() {
 			return []string{quiet.Render("Nothing selected.")}
@@ -138,11 +149,13 @@ func wrap(text string, width int) []string {
 	return strings.Split(ansi.Wrap(text, max(1, width), " /-"), "\n")
 }
 
-func section(title string) string { return accentBold.Render(title) }
+// section names a group of rows, muted: the rows carry the content.
+func section(title string) string { return quiet.Render(title) }
 
 // param is one contract input, read from either OpenAPI generation.
 type param struct {
 	name, in, kind    string
+	enum              []string
 	required          bool
 	example, fallback any
 	description       string
@@ -174,6 +187,13 @@ func endpointParams(e project.Endpoint) []param {
 					x.example = schema["example"]
 				}
 				x.fallback = schema["default"]
+			}
+			values, _ := p["enum"].([]any)
+			if schema != nil && values == nil {
+				values, _ = schema["enum"].([]any)
+			}
+			for _, v := range values {
+				x.enum = append(x.enum, exampleText(v))
 			}
 			if x.in == "body" {
 				continue
@@ -207,7 +227,9 @@ var paramPlaces = []struct{ in, title string }{{"path", "Path"}, {"query", "Quer
 func (m *Model) endpointPreview(e project.EndpointMatch, width int) []string {
 	var lines []string
 	if e.Summary != "" {
-		lines = append(lines, wrap(e.Summary, width)...)
+		for _, line := range wrap(e.Summary, width) {
+			lines = append(lines, bold.Render(line))
+		}
 	}
 	if desc, _ := e.Operation["description"].(string); desc != "" && desc != e.Summary {
 		for _, line := range wrap(strings.TrimSpace(desc), width) {
@@ -227,11 +249,6 @@ func (m *Model) endpointPreview(e project.EndpointMatch, width int) []string {
 		}
 	}
 	params := endpointParams(e.Endpoint)
-	nameWidth := 0
-	for _, p := range params {
-		nameWidth = max(nameWidth, ansi.StringWidth(p.name))
-	}
-	nameWidth = min(nameWidth, 24)
 	for _, place := range paramPlaces {
 		var rows []string
 		for _, p := range params {
@@ -239,7 +256,9 @@ func (m *Model) endpointPreview(e project.EndpointMatch, width int) []string {
 				continue
 			}
 			var facts []string
-			if p.kind != "" {
+			if len(p.enum) > 0 {
+				facts = append(facts, strings.Join(p.enum, " | "))
+			} else if p.kind != "" {
 				facts = append(facts, p.kind)
 			}
 			if p.required {
@@ -251,7 +270,7 @@ func (m *Model) endpointPreview(e project.EndpointMatch, width int) []string {
 			if ex := exampleText(p.example); ex != "" {
 				facts = append(facts, "e.g. "+ex)
 			}
-			rows = append(rows, row([]span{plain(pad(p.name, nameWidth)), plain("  "), sp(strings.Join(facts, " · "), quiet)}, width, false))
+			rows = append(rows, row([]span{sp(pad(p.name, fieldLabel)+" ", quiet), plain(strings.Join(facts, " · "))}, width, false))
 		}
 		if len(rows) > 0 {
 			lines = append(append(lines, "", section(place.title)), rows...)
@@ -273,14 +292,9 @@ func (m *Model) endpointPreview(e project.EndpointMatch, width int) []string {
 		for _, code := range codes {
 			r, _ := responses[code].(map[string]any)
 			desc, _ := r["description"].(string)
-			n, _ := strconv.Atoi(code)
-			style := statusStyle(n)
-			if n == 0 {
-				style = quiet
-			}
-			lines = append(lines, row([]span{sp(pad(code, 8), style), plain(desc)}, width, false))
+			lines = append(lines, row([]span{sp(pad(code, fieldLabel)+" ", quiet), plain(desc)}, width, false))
 			for _, line := range m.endpointSamples(e.Endpoint)[code] {
-				lines = append(lines, quiet.Render(clip("        "+line, width)))
+				lines = append(lines, quiet.Render(clip(strings.Repeat(" ", fieldLabel+1)+line, width)))
 			}
 		}
 	}

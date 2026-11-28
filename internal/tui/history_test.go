@@ -197,8 +197,8 @@ func TestHistoryComparesResponsesAndDeletesPinnedRun(t *testing.T) {
 	press(m, "down", "down", "enter")
 	wantScreen(t, m, "Delete this run?", "sanitized request, response and check results and pin", "Keep run", "can't be undone")
 	press(m, "enter")
-	wantScreen(t, m, "3 runs")
+	wantScreen(t, m, "History 3")
 	press(m, ":", "down", "down", "enter", "down", "enter")
-	wantScreen(t, m, "Run deleted", "2 runs", "404")
+	wantScreen(t, m, "Run deleted", "History 2", "404")
 	rejectScreen(t, m, "Unpin", "Pinned")
 }

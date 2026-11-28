@@ -535,6 +535,10 @@ func (f *importFlow) save(m *Model, spec project.Specification, candidate *proje
 	return cmd
 }
 
+// singleColumn is where single-column screens place their content at full
+// width (Shell: column 30, no border).
+const singleColumn = 30
+
 func (f *importFlow) view(m *Model, width, height int) []string {
 	var header []string
 	if m.root != "" {
@@ -542,8 +546,13 @@ func (f *importFlow) view(m *Model, width, height int) []string {
 	}
 	mainHeight := height - len(header) - 1
 	const columnWidth = 62
-	x, top := max(2, (width-columnWidth)/2), max(0, mainHeight/4)
-	if width <= 80 {
+	// Single-column screens start at column 30, five rows under the header
+	// at full width, and at column 2 below it.
+	x, top := singleColumn, max(0, mainHeight/4)
+	if len(header) > 0 {
+		top = 5
+	}
+	if width < splitWidth {
 		x = 2
 		top = max(0, mainHeight/5)
 	}
@@ -551,8 +560,11 @@ func (f *importFlow) view(m *Model, width, height int) []string {
 	var lines, hints []string
 	switch {
 	case f.choice != nil:
-		title, body, keys := f.choice.content(m, w, max(1, mainHeight-2))
-		lines, hints = append([]string{bold.Render(title), ""}, body...), keys
+		// The choice's selection fill reaches one cell left of the column.
+		f.choice.bleed = true
+		title, body, keys := f.choice.content(m, w+1, max(1, mainHeight-2))
+		lines, hints = append([]string{" " + bold.Render(title)}, body...), keys
+		x--
 		if len(f.details) > 0 {
 			hints = append(hints, hint("v", "details"))
 		}
@@ -571,7 +583,7 @@ func (f *importFlow) view(m *Model, width, height int) []string {
 	top = min(top, max(0, mainHeight-len(lines)))
 	body := make([]string, top, top+len(lines))
 	for _, line := range lines {
-		body = append(body, strings.Repeat(" ", x)+clip(line, w))
+		body = append(body, strings.Repeat(" ", x)+clip(line, width-x))
 	}
 	status, visited := "", f.visited
 	if f.job != nil {

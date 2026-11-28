@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/nikhil-sharma-b/reqscope/internal/project"
@@ -62,11 +61,17 @@ func (l *listState) cursorItem(m *Model) int {
 
 // source describes the current tab's rows without building them all: rows
 // are rendered one at a time, and only the ones on screen.
+// source is a list as the screen draws it. Each row starts with a two-cell
+// marker column (› on the selection, or what mark puts there) and a space;
+// render draws the rest. Header rows are drawn whole, one cell in.
 type source struct {
 	n      int
 	header func(i int) bool
 	render func(i, width int, selected bool) string
-	empty  []string
+	// mark is what a row shows in the marker column when it is not the
+	// selection, or always, when sticky: ● unsaved, ◆ marked.
+	mark  func(i int) (text string, style lipglossStyle, sticky bool)
+	empty []string
 }
 
 func noHeaders(int) bool { return false }
@@ -182,8 +187,10 @@ func (m *Model) navigate(id action) {
 func (m *Model) pageSize() int { return max(1, m.height-6) }
 
 // listView draws the filter line and the visible rows, keeping the cursor
-// two rows clear of either edge where it can.
-func (m *Model) listView(width, height int) []string {
+// two rows clear of either edge where it can. width counts from the cell
+// inside the pane's edge, where the marker column starts. The selection is
+// filled only while the list has focus; otherwise its › is muted.
+func (m *Model) listView(width, height int, focused bool) []string {
 	l := &m.lists[m.place]
 	src := m.source()
 	lines := []string{m.listHeading(width, src)}
@@ -191,9 +198,13 @@ func (m *Model) listView(width, height int) []string {
 		lines = append(lines, quiet.Render(" "+clip(m.historyListNote(), width-1)))
 	}
 	// Endpoints names its count in the pane title, so the line under it is
-	// only for a find.
-	if m.place == endpointsPlace && !m.schemas && l.query() == "" && !l.filtering {
-		lines = nil
+	// only for a find, and stays blank without one.
+	if m.place == endpointsPlace && !m.schemas {
+		if l.query() == "" && !l.filtering {
+			lines = []string{""}
+		} else {
+			lines = append(lines, "")
+		}
 	}
 	rows := max(1, height-len(lines))
 	l.page = rows
@@ -207,6 +218,14 @@ func (m *Model) listView(width, height int) []string {
 		}
 		return lines
 	}
+	return append(lines, m.listRows(src, width, rows, focused)...)
+}
+
+// listRows is the window of src that fits in rows, keeping the cursor two
+// rows clear of either edge where it can.
+func (m *Model) listRows(src source, width, rows int, focused bool) []string {
+	l := &m.lists[m.place]
+	l.page = rows
 	l.cursor = max(0, min(l.cursor, src.n-1))
 	margin := min(2, rows/4)
 	if l.cursor < l.offset+margin {
@@ -216,15 +235,35 @@ func (m *Model) listView(width, height int) []string {
 		l.offset = l.cursor - rows + margin + 1
 	}
 	l.offset = max(0, min(l.offset, src.n-rows))
+	var lines []string
 	for i := l.offset; i < min(src.n, l.offset+rows); i++ {
-		selected := i == l.cursor && !src.header(i)
-		gutter := " "
-		if selected {
-			gutter = accent.Render("▌")
+		if src.header(i) {
+			lines = append(lines, " "+src.render(i, width-1, false))
+			continue
 		}
-		lines = append(lines, gutter+src.render(i, width-1, selected))
+		selected := i == l.cursor
+		lines = append(lines, markerColumn(src, i, selected, focused)+src.render(i, width-3, selected && focused))
 	}
 	return lines
+}
+
+// markerColumn is the first three cells of a row: › on the selection,
+// accent while the list has focus and muted otherwise, or the row's own
+// mark, then a space. A focused selection carries the fill from here.
+func markerColumn(src source, i int, selected, focused bool) string {
+	text, style := "  ", quiet
+	if selected {
+		text, style = "› ", quiet
+		if focused {
+			style = accentBold
+		}
+	}
+	if src.mark != nil {
+		if t, s, sticky := src.mark(i); t != "" && (sticky || !selected) {
+			text, style = t, s
+		}
+	}
+	return row([]span{sp(pad(text, 2), style), plain(" ")}, 3, selected && focused)
 }
 
 // listHeading is the filter as it is typed, or what the list holds.
@@ -407,12 +446,32 @@ func (m *Model) endpoints() *endpointCache {
 		if tagged {
 			sort.SliceStable(found, func(a, b int) bool { return found[a].Group != untagged && found[b].Group == untagged })
 		}
+		if q == "" {
+			// Operations on one path read in the usual order: GET, POST,
+			// PUT, PATCH, DELETE, then the rest.
+			for start := 0; start < len(found); {
+				end := start + 1
+				for end < len(found) && found[end].Group == found[start].Group && found[end].Path == found[start].Path {
+					end++
+				}
+				run := found[start:end]
+				sort.SliceStable(run, func(a, b int) bool { return methodRank(run[a].Method) < methodRank(run[b].Method) })
+				start = end
+			}
+		}
 		if c.several {
+			if len(c.rows) > 0 {
+				c.rows = append(c.rows, epRow{kind: tagRow})
+			}
 			c.rows = append(c.rows, epRow{kind: sourceRow, text: m.moduleName(s.ModuleID), where: m.sourcePlace(s.Location)})
 		}
 		group := "\x00"
 		for _, f := range found {
 			if tagged && f.Group != group {
+				// A blank row sets each tag's group apart from the one above.
+				if group != "\x00" {
+					c.rows = append(c.rows, epRow{kind: tagRow})
+				}
 				group = f.Group
 				name := group
 				if name == untagged {
@@ -444,6 +503,9 @@ func (m *Model) endpoints() *endpointCache {
 		}
 	}
 	if len(shown) > 0 {
+		if len(c.rows) > 0 {
+			c.rows = append(c.rows, epRow{kind: tagRow})
+		}
 		c.rows = append(c.rows, epRow{kind: sourceRow, text: "Without an endpoint"})
 		c.rows = append(c.rows, shown...)
 	}
@@ -572,13 +634,13 @@ func (m *Model) endpointSource() source {
 			if c.several {
 				return row([]span{sp("  "+r.text, quiet)}, width, false)
 			}
-			return row([]span{sp(r.text, bold)}, width, false)
+			return row([]span{sp(r.text, quiet)}, width, false)
 		case caseRow:
 			return m.caseRow(m.data.cases[r.c], r.match < 0, width, selected)
 		}
 		e := c.matches[r.match]
-		pathWidth := min(c.pathWidth, max(12, width*55/100))
-		path := middle(e.Path, pathWidth)
+		pathWidth := endpointPathWidth(width)
+		path := clip(e.Path, pathWidth)
 		verb, pathStyle, summary := methodStyle(e.Method), lipglossPlain, []span{sp(e.Summary, quiet)}
 		if deprecated, _ := e.Operation["deprecated"].(bool); deprecated {
 			verb, pathStyle = verb.Faint(true), faint
@@ -588,8 +650,17 @@ func (m *Model) endpointSource() source {
 		}
 		spans := []span{sp(pad(e.Method, 7), verb), plain(" ")}
 		spans = append(spans, styledPathSpans(path, pathStyle)...)
-		spans = append(spans, plain(strings.Repeat(" ", pathWidth-ansi.StringWidth(path)+2)))
+		spans = append(spans, plain(strings.Repeat(" ", pathWidth-ansi.StringWidth(path)+1)))
 		return row(append(spans, summary...), width, selected)
+	}
+	src.mark = func(i int) (string, lipglossStyle, bool) {
+		if r := c.rows[i]; r.kind == caseRow {
+			if d := m.drafts["case:"+m.data.cases[r.c].ID]; d != nil && d.dirty() {
+				// S13: edits not yet written are marked in the marker column.
+				return "●", warnStyle, true
+			}
+		}
+		return "", lipglossPlain, false
 	}
 	switch {
 	case len(m.data.specs) == 0 && len(m.data.cases) == 0:
@@ -607,12 +678,12 @@ func (m *Model) endpointSource() source {
 // endpoint shows its own method instead.
 func (m *Model) caseRow(c project.CaseResource, loose bool, width int, selected bool) string {
 	tag, tagStyle := m.lastResult(c.ID)
-	gutter := plain("  ")
 	if d := m.drafts["case:"+c.ID]; d != nil && d.dirty() {
-		// S13: edits not yet written are marked in the gutter and the tag.
-		tag, tagStyle, gutter = "unsaved", warnStyle, sp("● ", warnStyle)
+		// S13: edits not yet written are marked in the tag, and with ● in
+		// the marker column.
+		tag, tagStyle = "unsaved", warnStyle
 	}
-	lead := []span{gutter, plain(strings.Repeat(" ", 8))}
+	lead := []span{plain(strings.Repeat(" ", 8))}
 	if loose {
 		// Its method fills the gutter, so the marker joins the tag.
 		verb, _ := m.caseRoute(c.Request)
@@ -625,10 +696,26 @@ func (m *Model) caseRow(c project.CaseResource, loose bool, width int, selected 
 	for _, s := range lead {
 		used += ansi.StringWidth(s.text)
 	}
-	room := width - used - ansi.StringWidth(tag) - 3
+	room := width - used - ansi.StringWidth(tag) - 2
 	name := clip(c.Name, max(1, room))
-	fill := max(2, width-used-ansi.StringWidth(name)-ansi.StringWidth(tag)-1)
+	fill := max(2, width-used-ansi.StringWidth(name)-ansi.StringWidth(tag))
 	return row(append(lead, plain(name), plain(strings.Repeat(" ", fill)), sp(tag, tagStyle)), width, selected)
+}
+
+// methodRank orders the methods of one path as people list them.
+func methodRank(method string) int {
+	for i, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"} {
+		if strings.EqualFold(method, m) {
+			return i
+		}
+	}
+	return 99
+}
+
+// endpointPathWidth is the path column of an endpoint row: 20 cells, the
+// longest paths cut at the right, narrower only when the row has no room.
+func endpointPathWidth(width int) int {
+	return max(8, min(20, width-8-12))
 }
 
 // lastResult is how a saved request last went: ✓ and when, ✕ and the checks
@@ -847,7 +934,8 @@ func runRoute(r project.Run) (string, string) {
 	return method, destination
 }
 
-// historyRows inserts a heading at the start of each nonempty group.
+// historyRows inserts a heading at the start of each nonempty group, with a
+// blank row before Recent when pinned runs come first.
 func (m *Model) historyRows() ([]project.Run, map[int]string) {
 	items := m.filteredRuns()
 	headings := map[int]string{}
@@ -862,7 +950,8 @@ func (m *Model) historyRows() ([]project.Run, map[int]string) {
 	if pinned < len(items) {
 		i := 0
 		if pinned > 0 {
-			i = pinned + 1
+			headings[pinned+1] = ""
+			i = pinned + 2
 		}
 		headings[i] = "Recent"
 	}
@@ -893,52 +982,77 @@ func (m *Model) historyListNote() string {
 	}
 }
 
+// historySource lists runs as RunRows: status, method, path, environment and
+// when, the path taking whatever the other columns leave.
 func (m *Model) historySource() source {
 	items, headings := m.historyRows()
-	src := source{n: len(items) + len(headings), header: func(i int) bool { return headings[i] != "" }}
+	src := source{n: len(items) + len(headings), header: func(i int) bool { _, ok := headings[i]; return ok }}
 	src.render = func(i, width int, selected bool) string {
-		if title := headings[i]; title != "" {
-			return quiet.Render(" " + title)
+		if _, ok := headings[i]; ok {
+			return quiet.Render(headings[i])
 		}
 		r := items[runRowIndex(i, headings)]
-		mark := "  "
-		if slices.Contains(m.marked, r.ID) {
-			mark = "◆ "
-		}
 		method, path := runRoute(r)
 		code := r.Response.Status
-		status, tone := r.Outcome, outcomeStyle(r.Outcome)
-		if r.ScenarioID != "" {
-			method, path = "scenario", m.scenarioName(r.ScenarioID)
-		} else if code != 0 {
+		status, tone := "✕ ---", badStyle
+		switch {
+		case code != 0:
 			glyph := "✓"
 			if code >= 400 {
 				glyph = "✕"
 			}
 			status, tone = fmt.Sprintf("%s %d", glyph, code), statusStyle(code)
+		case r.Outcome == "cancelled" || r.Outcome == "skipped":
+			status, tone = "– ---", quiet
+		case passed(r.Outcome):
+			status, tone = "✓ ---", okStyle
 		}
-		envWidth, timeWidth := 12, 14
-		pathWidth := max(1, width-2-9-9-envWidth-timeWidth-6)
-		spans := []span{sp(mark, accentBold), sp(pad(clip(status, 9), 9), tone),
-			sp(pad(method, 9), methodStyle(method)), sp(pad(clip(path, pathWidth), pathWidth), bold),
-			plain("  "), sp(pad(clip(m.envName(r.Environment), envWidth), envWidth), quiet),
-			plain("  "), sp(ago(r.StartedAt, time.Now()), quiet)}
+		const envWidth, whenWidth = 12, 16
+		pathWidth := max(1, width-6-1-7-1-1-envWidth-1-whenWidth-1)
+		pathStyle := lipglossPlain
+		if selected {
+			pathStyle = bold
+		}
+		spans := []span{sp(pad(status, 6), tone.Bold(true)), plain(" ")}
+		if r.ScenarioID != "" {
+			// A scenario run names its scenario across the method and path.
+			spans = append(spans, sp(pad(clip("scenario "+m.scenarioName(r.ScenarioID), 8+pathWidth), 8+pathWidth), pathStyle))
+		} else {
+			spans = append(spans, sp(pad(method, 7), methodStyle(method)), plain(" "), sp(pad(clip(path, pathWidth), pathWidth), pathStyle))
+		}
+		spans = append(spans, plain(" "), sp(pad(clip(m.envName(r.Environment), envWidth), envWidth), quiet),
+			plain(" "), sp(when(r.StartedAt, m.clock()), quiet))
 		return row(spans, width, selected)
+	}
+	src.mark = func(i int) (string, lipglossStyle, bool) {
+		if _, ok := headings[i]; !ok && slices.Contains(m.marked, items[runRowIndex(i, headings)].ID) {
+			return "◆", accentBold, true
+		}
+		return "", lipglossPlain, false
 	}
 	switch q := m.lists[historyPlace].query(); {
 	case q != "":
 		src.empty = []string{"No runs match " + q, quiet.Render("Find looks at endpoint, status and environment.")}
 	default:
-		src.empty = []string{"No runs yet. Send one from 1 Endpoints."}
+		src.empty = []string{bold.Render("No runs yet"), quiet.Render("Every request you send is kept here with its response."), quiet.Render("Send one from 1 Endpoints.")}
 	}
 	return src
 }
 
-func outcomeStyle(outcome string) lipglossStyle {
+// passed is true for the outcomes that mean a run went as it should.
+func passed(outcome string) bool {
 	switch outcome {
 	case "passed", "succeeded", "success", "completed":
+		return true
+	}
+	return false
+}
+
+func outcomeStyle(outcome string) lipglossStyle {
+	switch {
+	case passed(outcome):
 		return okStyle
-	case "cancelled", "skipped":
+	case outcome == "cancelled" || outcome == "skipped":
 		return quiet
 	}
 	return badStyle

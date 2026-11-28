@@ -70,7 +70,7 @@ func (m *Model) newEnvironment() {
 			if id := copyFrom.value(); id != "" {
 				source, ok := m.envByID(id)
 				if !ok {
-					return nil, project.Fail("not_found", "the environment chosen to copy no longer exists")
+					return nil, project.Fail("not_found", "the environment chosen to copy no longer exists; choose another to copy from")
 				}
 				maps.Copy(e.Variables, source.Variables)
 			}
@@ -399,7 +399,7 @@ func (ed *envEditor) content(m *Model, width, height int) (string, []string, []s
 		selected := i == ed.cursor
 		gutter := " "
 		if selected {
-			gutter = accent.Render("▌")
+			gutter = accent.Render("›")
 		}
 		if r.kind == rowAdd {
 			if selected && ed.editing != nil {
@@ -720,7 +720,7 @@ func (m *Model) recoveryView(width, height int) []string {
 		}
 		gutter := " "
 		if i == m.recoveryCursor {
-			gutter = accent.Render("▌")
+			gutter = accent.Render("›")
 		}
 		lines = append(lines, gutter+row([]span{plain(mark + e.ID)}, width-1, i == m.recoveryCursor))
 	}
@@ -730,7 +730,7 @@ func (m *Model) recoveryView(width, height int) []string {
 	}
 	lines = append(lines, "", " "+quiet.Render("Requests go to ")+active)
 	lines = block(lines, width, height-1)
-	return append(lines, " "+strings.Join([]string{hint("j/k", "move"), hint("u", "use"), hint("c", "credentials"), hint("r", "retry"), hint("q", "quit")}, "   "))
+	return append(lines, " "+strings.Join([]string{hint("j/k", "move"), hint("u", "use"), hint("c", "credentials"), hint("r", "retry"), hint("q", "quit")}, hintGap))
 }
 
 func (m *Model) recoveryKey(msg tea.KeyPressMsg) tea.Cmd {

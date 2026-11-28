@@ -1,0 +1,36 @@
+ petstore-api  1 Endpoints  2 History  3 Scenarios                  sends to  ● staging  https://staging.petstore.io/v2 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ GET     https://staging.petstore.io/v2/pets/42                                                                 unsaved 
+         from the contract for GET /pets/{petId}                                                                        
+                                                                                                                        
+╭─Request ────────────────────────────────────────────────╮ ╭─Response  tab › Request ─────────────────────────────────╮
+│                                                         │ │                                                          │
+│ Path                                                    │ │  ✕ 500 Internal Server Error   212 ms · 61 B             │
+│ petId            42                                     │ │                                                          │
+│                                                         │ │ {                                                        │
+│ Headers  Name: value                                    │ │   "code": "E_DB",                                        │
+│ Accept           application/json (default)             │ │   "message": "database unavailable"                      │
+│ Authorization    ••••••••  {{secret:login}}             │ │ }                                                        │
+│                                                         │ │                                                          │
+│ Optional, not sent                                      │ │ Contract                                                 │
+│ include          owner  (example)                       │ │ ✕ 1 mismatch — 2 of 3 checks pass                        │
+│ X-Request-Id     uuid  (format)                         │ │ field            body.code                               │
+│                                                         │ │ expected         integer                                 │
+│                                                         │ │ actual           string "E_DB"                           │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+ enter headers    tab request    ↑↓ scroll    esc back                                      ✕ 500 · 1 contract mismatch 

@@ -51,6 +51,9 @@ type choiceModal struct {
 	// other takes a typed key the list has no use for, as an actions
 	// menu sends it to the command search.
 	other func(m *Model, msg tea.KeyPressMsg) tea.Cmd
+	// bleed draws the list one cell in from where it is placed, with the
+	// selection fill reaching into that cell, as single-column screens do.
+	bleed bool
 }
 
 // open selects the first safe option and returns the list ready to show.
@@ -103,8 +106,14 @@ func (c *choiceModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 // selection fill, a destructive one with its consequence in warn.
 func (c *choiceModal) content(m *Model, width, height int) (string, []string, []string) {
 	var body []string
+	lead, inner := "", width
+	if c.bleed {
+		lead, inner = " ", width-1
+	}
 	for _, line := range c.lines {
-		body = append(body, wrapStyled(line, width)...)
+		for _, l := range wrapStyled(line, inner) {
+			body = append(body, lead+l)
+		}
 	}
 	if len(body) > 0 {
 		body = append(body, "")
@@ -114,13 +123,15 @@ func (c *choiceModal) content(m *Model, width, height int) (string, []string, []
 		if i == c.cursor {
 			selectedRow = len(body)
 		}
-		body = append(body, o.rows(i == c.cursor, width)...)
+		body = append(body, o.inset(i == c.cursor, width, c.bleed)...)
 	}
 	var footer []string
 	var footerPos string
 	if len(c.below) > 0 {
 		for _, line := range c.below {
-			footer = append(footer, wrapStyled(line, width)...)
+			for _, l := range wrapStyled(line, inner) {
+				footer = append(footer, lead+l)
+			}
 		}
 		footer = scrollLines(footer, &c.belowScroll, max(1, height/2), &footerPos)
 		footer = append([]string{""}, footer...)
@@ -143,8 +154,6 @@ func (c *choiceModal) content(m *Model, width, height int) (string, []string, []
 	return c.title, body, hints
 }
 
-// rows draws one option: the selected one on the selection fill, a
-// destructive one with its consequence in warn, then its description.
 // gutter is the marker column of a row: › on the selected one.
 func gutter(selected bool) string {
 	if selected {
@@ -153,8 +162,20 @@ func gutter(selected bool) string {
 	return "  "
 }
 
+// rows draws one option: the selected one on the selection fill, a
+// destructive one with its consequence in warn, then its description.
 func (o choiceOption) rows(selected bool, width int) []string {
+	return o.inset(selected, width, false)
+}
+
+// inset is rows, one cell in when bleed is set, with the fill of the selected
+// option reaching into that cell.
+func (o choiceOption) inset(selected bool, width int, bleed bool) []string {
 	var body []string
+	lead := ""
+	if bleed {
+		lead = " "
+	}
 	style := lipglossPlain
 	if o.danger {
 		style = badStyle
@@ -165,7 +186,7 @@ func (o choiceOption) rows(selected bool, width int) []string {
 	if o.gap {
 		body = append(body, "")
 	}
-	spans := []span{sp(gutter(selected), accent), sp(o.label, style)}
+	spans := []span{plain(lead), sp(gutter(selected), accent), sp(o.label, style)}
 	if o.tag != "" {
 		spans = append(spans, sp(o.tag, quiet))
 	}
@@ -184,7 +205,7 @@ func (o choiceOption) rows(selected bool, width int) []string {
 	}
 	body = append(body, row(spans, width, selected))
 	if o.description != "" {
-		body = append(body, "  "+quiet.Render(clip(o.description, width-2)))
+		body = append(body, lead+"  "+quiet.Render(clip(o.description, width-2-len(lead))))
 	}
 	return body
 }

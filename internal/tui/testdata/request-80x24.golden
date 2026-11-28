@@ -1,17 +1,17 @@
- Petstore  1 Endpoints  2  3          ● staging https://staging.petstore.dev/v2
+ Petstore  1 Endpoints  2  3         ● staging  https://staging.petstore.dev/v2 
 ────────────────────────────────────────────────────────────────────────────────
  PUT     https://staging.petstore.dev/v2/pets/{petId}                   unsaved 
          from the contract for PUT /pets/{petId}                                
                                                                                 
-╭─ Request  tab › Response ────────────────────────────────────────────────────╮
+╭─Request  tab › Response ─────────────────────────────────────────────────────╮
 │                                                                              │
-│  Path                                                                        │
-│ ▌petId            required                                                   │
+│ Path                                                                         │
+│ petId            required                                                    │
 │                                                                              │
-│  Optional, not sent                                                          │
-│  limit            20  (example)                                              │
+│ Optional, not sent                                                           │
+│ limit            20  (example)                                               │
 │                                                                              │
-│  Enter on an optional row adds it.                                           │
+│ Enter on an optional row adds it.                                            │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -21,4 +21,4 @@
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- s send   enter edit field   ? all keys             ▲ 1 required field is empty 
+ s send    enter edit field    tab response         ▲ 1 required field is empty 

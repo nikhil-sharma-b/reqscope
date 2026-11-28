@@ -1,32 +1,32 @@
- Petstore  1 Endpoints  2 History  3 Scenarios                       sends to ● staging https://staging.petstore.dev/v2
+ Petstore  1 Endpoints  2 History  3 Scenarios                     sends to  ● staging  https://staging.petstore.dev/v2 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-╭─ Endpoints 3  tab › Preview ────────────────────────╮╭─ GET /pets ───────────────────────────────────────────────────╮
-│  pets                                               ││ List all pets                                                 │
-│ ▌GET     /pets          List all pets               ││                                                               │
-│  POST    /pets          Add a pet to the store      ││ Query                                                         │
-│  PUT     /pets/{petId}  Find a pet by ID            ││ limit  integer · e.g. 20                                      │
-│                                                     ││                                                               │
-│                                                     ││ Responses                                                     │
-│                                                     ││ 200     OK                                                    │
-│                                                     ││ 404     Not found                                             │
-│                                                     ││                                                               │
-│                                                     ││ Enter opens a request filled in from this contract.           │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-│                                                     ││                                                               │
-╰─────────────────────────────────────────────────────╯╰───────────────────────────────────────────────────────────────╯
- enter open request   / find   e environment   ? all keys                                                               
+╭─Endpoints 3  tab › Preview ─────────────────────────────╮ ╭─GET /pets ───────────────────────────────────────────────╮
+│                                                         │ │                                                          │
+│ pets                                                    │ │ List all pets                                            │
+│›  GET     /pets                List all pets            │ │                                                          │
+│   POST    /pets                Add a pet to the store   │ │ Query                                                    │
+│   PUT     /pets/{petId}        Find a pet by ID         │ │ limit            integer · e.g. 20                       │
+│                                                         │ │                                                          │
+│                                                         │ │ Responses                                                │
+│                                                         │ │ 200              OK                                      │
+│                                                         │ │ 404              Not found                               │
+│                                                         │ │                                                          │
+│                                                         │ │ Enter opens a request filled in from this contract.      │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+ enter open request    / find    e environment    ? all keys                                                            

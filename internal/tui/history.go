@@ -2,7 +2,7 @@ package tui
 
 import (
 	"strconv"
-	"time"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/nikhil-sharma-b/reqscope/internal/project"
@@ -23,8 +23,8 @@ func (m *Model) historyHints() []string {
 	if len(m.marked) == 2 {
 		return []string{hint(m.keyName(actOpen), "compare"), hint(m.keyName(actCompare), "unmark"), hint("esc", "clear marks")}
 	}
-	return []string{hint(m.keyName(actOpen), "open run"), hint(m.keyName(actCompare), "mark"),
-		hint(m.keyName(actFilter), "find"), hint(m.keyName(actPalette), "actions")}
+	return []string{m.hint(m.keyName(actOpen), "open run", hintPrimary), m.hint(m.keyName(actCompare), "mark", hintPlain),
+		m.hint(m.keyName(actFilter), "find", hintPlain), m.hint(m.keyName(actPalette), "actions", hintPlain)}
 }
 
 func (m *Model) runTitle(r project.Run) string {
@@ -40,7 +40,44 @@ func (m *Model) runMetadata(r project.Run) string {
 	if r.Response.Status != 0 {
 		status = strconv.Itoa(r.Response.Status)
 	}
-	return status + " · " + m.envName(r.Environment) + " · " + ago(r.StartedAt, time.Now())
+	return status + " · " + m.envName(r.Environment) + " · " + when(r.StartedAt, m.clock())
+}
+
+// historyView is History as a single column without a border (H1): the
+// title and count, the find when there is one, the runs, then a note on
+// what enter and space do.
+func (m *Model) historyView(width, height int) []string {
+	l := &m.lists[historyPlace]
+	src := m.historySource()
+	lines := []string{"", "  " + accentBold.Render("History") + " " + quiet.Render(m.paneCount())}
+	finding := l.filtering || l.query() != ""
+	if finding {
+		lines = append(lines, " "+m.listHeading(width-1, src))
+	}
+	lines = append(lines, "")
+	if src.n == 0 && !finding {
+		// H2: one centred message pointing to Endpoints.
+		top := max(0, (height-3)/2-2)
+		left := strings.Repeat(" ", max(2, (width-56)/2))
+		out := block(nil, width, top)
+		for _, line := range src.empty {
+			out = append(out, left+line)
+		}
+		return out
+	}
+	if src.n == 0 {
+		for _, line := range src.empty {
+			lines = append(lines, "  "+line)
+		}
+		return lines
+	}
+	note := quiet.Render(clip(m.historyListNote(), width-2))
+	rows := max(1, height-len(lines)-2)
+	body := m.listRows(src, width-2, min(rows, src.n), true)
+	for _, line := range body {
+		lines = append(lines, " "+line)
+	}
+	return append(lines, "", "  "+note)
 }
 
 func (m *Model) runActions(r project.Run, back modal) modal {
@@ -137,7 +174,7 @@ func (m *Model) reopenRun(r project.Run) {
 	m.scratchN++
 	d := newDraft("new:"+strconv.Itoa(m.scratchN), request)
 	d.label = m.runTitle(full)
-	d.fromHistory = "from the run of " + ago(r.StartedAt, time.Now()) + " in History"
+	d.fromHistory = "from the run of " + when(r.StartedAt, m.clock()) + " in History"
 	if e != nil {
 		contract, guided := project.EndpointDraft(*e)
 		d.guided, d.contractType = guided, contract.ContentType

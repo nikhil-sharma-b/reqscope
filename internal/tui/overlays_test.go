@@ -29,7 +29,7 @@ func boxRows(t *testing.T, view, title string) (int, int) {
 	t.Helper()
 	lines := strings.Split(view, "\n")
 	for i, line := range lines {
-		at := strings.Index(line, "╭─ "+title)
+		at := strings.Index(line, "╭─"+title)
 		if at < 0 {
 			continue
 		}
