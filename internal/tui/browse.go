@@ -862,69 +862,6 @@ func relevantNotes(diagnostics []string, prefixes ...string) []string {
 	return out
 }
 
-func (m *Model) refreshSource() tea.Cmd {
-	source := m.selectedSource()
-	if source == nil {
-		m.say("Import an API first")
-		return nil
-	}
-	root, id, opts := m.root, source.ID, m.sourceOptions(source.Location)
-	return m.waitFor("Reading "+source.Location+"…", func() applyMsg {
-		preview, err := project.RefreshSpecification(root, id, "", true, opts)
-		return func(m *Model) tea.Cmd {
-			if err != nil {
-				m.fail(err)
-				return nil
-			}
-			m.confirmRefresh(preview, source.Location, opts)
-			return nil
-		}
-	})
-}
-
-func (m *Model) confirmRefresh(p project.RefreshPreview, location string, opts project.SourceImportOptions) {
-	lines := []string{quiet.Render(location), "",
-		fmt.Sprintf("%s added, %s changed, %s removed", okStyle.Render(strconv.Itoa(len(p.Added))), warnStyle.Render(strconv.Itoa(len(p.Changed))), badStyle.Render(strconv.Itoa(len(p.Removed))))}
-	for _, group := range []struct {
-		name  string
-		style lipglossStyle
-		eps   []project.Endpoint
-	}{{"+", okStyle, p.Added}, {"~", warnStyle, p.Changed}, {"−", badStyle, p.Removed}} {
-		for _, e := range group.eps {
-			lines = append(lines, "  "+group.style.Render(group.name)+" "+methodStyle(e.Method).Render(pad(e.Method, 7))+" "+e.Path)
-		}
-	}
-	if len(p.Cases) > 0 {
-		lines = append(lines, "", "Saved requests affected")
-		for _, c := range p.Cases {
-			lines = append(lines, "  "+c.Name)
-		}
-	}
-	for _, d := range p.Diagnostics {
-		lines = append(lines, quiet.Render(d))
-	}
-	c := &confirmModal{title: "Apply the new API version?", lines: lines, yes: "apply", enterOK: true}
-	if len(p.Conflicts) > 0 {
-		c.title = "This refresh has conflicts"
-		c.lines = append(c.lines, "", badStyle.Render("Local contract edits conflict with the new version:"))
-		for _, conflict := range p.Conflicts {
-			c.lines = append(c.lines, badStyle.Render("  "+conflict))
-		}
-		c.lines = append(c.lines, "", quiet.Render("Resolve these before refreshing."))
-		c.yes = ""
-	}
-	c.onYes = func(m *Model) tea.Cmd {
-		if _, err := project.RefreshSpecification(m.root, p.SourceID, p.Token, false, opts); err != nil {
-			m.fail(err)
-			return nil
-		}
-		m.sync()
-		m.ok("API refreshed. Saved requests keep their inputs.")
-		return nil
-	}
-	m.modal = c
-}
-
 type contractDraft struct {
 	Kind                 string `json:"kind" yaml:"kind"`
 	Action               string `json:"action" yaml:"action"`

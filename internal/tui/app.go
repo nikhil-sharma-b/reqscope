@@ -355,9 +355,8 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	m.flash = flash{}
 	if key == "ctrl+c" {
-		if m.importing != nil && m.importing.job != nil {
-			m.importing.reset()
-			return nil
+		if f := m.importing; f != nil && f.job != nil {
+			return f.cancelWork(m)
 		}
 		if m.busy != nil && m.busy.cancel != nil {
 			return m.cancelBusy()

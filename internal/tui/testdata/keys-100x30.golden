@@ -6,7 +6,7 @@
 │  POST    │   /            Find in the list                                            │          │
 │  PUT     │   i            Import an OpenAPI file or Swagger URL                       │          │
 │          │   n            Start a blank request                                       │          │
-│          │   R            Re-read the API source and review the changes               │          │
+│          │   R            Refresh the API source and review the changes               │          │
 │          │   u            Copy the full URL for the active environment; empty path    │          │
 │          │                inputs stay as {name}                                       │          │
 │          │   p            Copy the path; empty path inputs stay as {name}             │          │

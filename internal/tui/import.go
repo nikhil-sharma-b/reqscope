@@ -19,6 +19,7 @@ import (
 
 type importFlow struct {
 	dir, location string
+	source        *project.Specification
 	input         *textInput
 	choice        *choiceModal
 	problem       *problemScreen
@@ -30,12 +31,14 @@ type importFlow struct {
 }
 
 type importJob struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	events  chan importEvent
-	resume  chan struct{}
-	visited atomic.Int32
-	title   string
+	ctx         context.Context
+	cancel      context.CancelFunc
+	fetchCtx    context.Context
+	cancelApply context.CancelFunc
+	events      chan importEvent
+	resume      chan struct{}
+	visited     atomic.Int32
+	title       string
 }
 
 type importEvent struct {
@@ -62,23 +65,50 @@ func (f *importFlow) reset() {
 	f.visited, f.approved, f.warnings = 0, nil, nil
 }
 
+func (f *importFlow) cancelOption() choiceOption {
+	label := "Cancel import"
+	if f.source != nil {
+		label = "Keep the current spec"
+	}
+	return choiceOption{label: label, run: func(m *Model) tea.Cmd {
+		f.reset()
+		if f.source != nil {
+			m.importing = nil
+		}
+		return nil
+	}}
+}
+
+func (f *importFlow) cancelWork(m *Model) tea.Cmd {
+	if f.job.cancelApply != nil && f.choice == nil {
+		// Keep receiving the result: a cancellation that races the commit
+		// must still show success if the commit finished.
+		f.job.cancelApply()
+		return nil
+	}
+	return f.cancelOption().run(m)
+}
+
 func (f *importFlow) key(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-	back := func() tea.Cmd { f.reset(); return nil }
 	switch {
 	case f.choice != nil:
 		if msg.String() == "v" && len(f.details) > 0 {
-			m.modal = &viewerModal{title: "Import notes", lines: f.details, width: 100}
+			title := "Import notes"
+			if f.source != nil {
+				title = "Refresh details"
+			}
+			m.modal = &viewerModal{title: title, lines: f.details, width: 100}
 			return nil
 		}
 		return f.choice.update(m, msg)
 	case f.problem != nil:
 		if msg.String() == "esc" {
-			return back()
+			return f.cancelOption().run(m)
 		}
 		return f.problem.key(m, msg)
 	case f.job != nil:
 		if msg.String() == "esc" {
-			return back()
+			return f.cancelWork(m)
 		}
 	default:
 		switch msg.String() {
@@ -143,10 +173,14 @@ func (f *importFlow) find(m *Model) tea.Cmd {
 	if !importURL(f.location) {
 		return f.read(m, nil, "")
 	}
-	root, location := m.root, f.location
-	return f.work(m, "Looking for the spec", location, func(opts project.SourceImportOptions) applyMsg {
+	return f.discover(m, f.location)
+}
+
+func (f *importFlow) discover(m *Model, location string) tea.Cmd {
+	root := m.root
+	return f.work(m, "Looking for the spec", location, false, func(opts project.SourceImportOptions) applyMsg {
 		result, err := project.DiscoverImportSource(root, location, opts)
-		return func(m *Model) tea.Cmd { return f.discovered(m, result, err) }
+		return func(m *Model) tea.Cmd { return f.discovered(m, location, result, err) }
 	})
 }
 
@@ -155,7 +189,7 @@ func (f *importFlow) read(m *Model, candidate *project.SourceCandidate, digest s
 	if candidate != nil {
 		location = candidate.Location
 	}
-	return f.work(m, "Reading the spec", location, func(opts project.SourceImportOptions) applyMsg {
+	return f.work(m, "Reading the spec", location, false, func(opts project.SourceImportOptions) applyMsg {
 		var spec project.Specification
 		var err error
 		if candidate != nil {
@@ -179,30 +213,34 @@ func (f *importFlow) read(m *Model, candidate *project.SourceCandidate, digest s
 
 // The worker waits at an unapproved origin. Approval resumes the same
 // discovery, preserving its visited resources and remaining limits.
-func (f *importFlow) work(m *Model, title, location string, work func(project.SourceImportOptions) applyMsg) tea.Cmd {
+func (f *importFlow) work(m *Model, title, location string, applying bool, work func(project.SourceImportOptions) applyMsg) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
-	job := &importJob{ctx: ctx, cancel: cancel, title: title, events: make(chan importEvent), resume: make(chan struct{}, 1)}
+	job := &importJob{ctx: ctx, cancel: cancel, fetchCtx: ctx, title: title, events: make(chan importEvent), resume: make(chan struct{}, 1)}
+	if applying {
+		job.fetchCtx, job.cancelApply = context.WithCancel(ctx)
+	}
+	fetchCtx := job.fetchCtx
 	f.job, f.choice, f.problem, f.details = job, nil, nil, nil
 	opts := m.sourceOptions(location)
 	approved := maps.Clone(f.approved)
 	if approved == nil {
 		approved = map[string]bool{}
 	}
-	opts.Context = ctx
+	opts.Context = fetchCtx
 	opts.OnResourceVisited = func() { job.visited.Add(1) }
 	opts.OnUnapprovedOrigin = func(origin string) error {
 		if !approved[origin] {
 			if !job.send(importEvent{job: job, origin: origin}) {
-				return ctx.Err()
+				return fetchCtx.Err()
 			}
 			select {
-			case <-ctx.Done():
-				return ctx.Err()
+			case <-fetchCtx.Done():
+				return fetchCtx.Err()
 			case <-job.resume:
 				approved[origin] = true
 			}
 		}
-		return ctx.Err()
+		return fetchCtx.Err()
 	}
 	return func() tea.Msg {
 		go func() { job.send(importEvent{job: job, done: work(opts)}) }()
@@ -234,6 +272,9 @@ func (m *Model) finishImportWork(msg importEvent) tea.Cmd {
 		return nil
 	}
 	if msg.origin != "" {
+		if f.job.fetchCtx.Err() != nil {
+			return f.job.next
+		}
 		f.gate(msg.origin)
 		return nil
 	}
@@ -246,19 +287,32 @@ func (m *Model) finishImportWork(msg importEvent) tea.Cmd {
 func (f *importFlow) gate(origin string) {
 	title := origin + " is not approved for importing"
 	notice := "Reqscope fetches only from origins you approve. Nothing is fetched until you choose."
+	after := "import"
 	approve, stop := "Approve and fetch", "Cancel, don't fetch"
-	if f.visited+int(f.job.visited.Load()) > 0 {
+	midway := f.visited+int(f.job.visited.Load()) > 0
+	if midway {
 		title = "The spec import needs " + origin
 		notice = "Found while importing from " + f.location + ". Nothing more is fetched until you choose."
 		approve, stop = "Approve and keep importing", "Stop the import"
 	}
-	cancel := func(*Model) tea.Cmd { f.reset(); return nil }
+	cancel := f.cancelOption()
+	consequence := ""
+	if f.source != nil {
+		consequence = "fetch from this origin"
+		title = origin + " is not approved for refreshing"
+		after, stop = "refresh", cancel.label
+		if midway {
+			title = "The refresh needs " + origin
+			notice = "Found while refreshing from " + f.location + ". Nothing more is fetched until you choose."
+			approve = "Approve and keep refreshing"
+		}
+	}
 	f.choice = (&choiceModal{
 		title: warnStyle.Render("▲ " + title),
-		lines: []string{notice, quiet.Render("Approval is saved locally for this project after import. Stored credentials for this source may be sent.")},
+		lines: []string{notice, quiet.Render("Approval is saved locally for this project after " + after + ". Stored credentials for this source may be sent.")},
 		options: []choiceOption{
-			{label: stop, run: cancel},
-			{label: approve, destructive: true, run: func(*Model) tea.Cmd {
+			{label: stop, run: cancel.run},
+			{label: approve, consequence: consequence, destructive: true, run: func(*Model) tea.Cmd {
 				if f.approved == nil {
 					f.approved = map[string]bool{}
 				}
@@ -268,7 +322,7 @@ func (f *importFlow) gate(origin string) {
 				return f.job.next
 			}},
 		},
-		cancel: cancel,
+		cancel: cancel.run,
 	}).open()
 }
 
@@ -280,16 +334,22 @@ func (f *importFlow) pasteRawURL() choiceOption {
 	}}
 }
 
-func (f *importFlow) discovered(m *Model, result project.SourceDiscovery, err error) tea.Cmd {
-	cancel := choiceOption{label: "Cancel import", run: func(*Model) tea.Cmd { f.reset(); return nil }}
+func (f *importFlow) discovered(m *Model, location string, result project.SourceDiscovery, err error) tea.Cmd {
+	cancel := f.cancelOption()
 	if err != nil {
 		f.showProblem(err, nil)
 		return nil
 	}
 	f.warnings = result.Warnings
+	read := func(m *Model, candidate *project.SourceCandidate) tea.Cmd {
+		if f.source != nil {
+			return f.reviewRefresh(m, "", candidate)
+		}
+		return f.read(m, candidate, "")
+	}
 	switch len(result.Candidates) {
 	case 0:
-		p := &problemScreen{tone: flashWarn, title: "No spec found at " + f.location,
+		p := &problemScreen{tone: flashWarn, title: "No spec found at " + location,
 			cause:         "Paste the raw JSON/YAML URL; it usually ends in openapi.json.",
 			details:       fmt.Sprintf("%d resources visited, 0 OpenAPI or Swagger documents", f.visited),
 			launchChoices: launchChoices{options: []choiceOption{f.pasteRawURL(), cancel}}}
@@ -297,6 +357,13 @@ func (f *importFlow) discovered(m *Model, result project.SourceDiscovery, err er
 			p.tone = flashErr
 			p.title = "This Swagger UI page builds its spec URL with JavaScript"
 			p.cause = "Reqscope does not run page scripts. Copy the raw spec URL from your browser's network tab and paste it here."
+		}
+		if f.source != nil {
+			p.cause = "No replacement spec was found. Check the raw JSON/YAML URL, usually ending in openapi.json."
+			if result.NeedsJavaScript {
+				p.cause = "Reqscope does not run page scripts. Check the raw spec URL in your browser's network tab."
+			}
+			p.options = []choiceOption{cancel}
 		}
 		if len(result.Resources) > 0 {
 			p.excerpt = append(p.excerpt, bold.Render("Checked so far"))
@@ -310,12 +377,15 @@ func (f *importFlow) discovered(m *Model, result project.SourceDiscovery, err er
 		}
 		f.problem = p.open()
 	case 1:
-		return f.read(m, &result.Candidates[0], "")
+		return read(m, &result.Candidates[0])
 	default:
-		u, _ := url.Parse(f.location)
+		u, _ := url.Parse(location)
 		c := &choiceModal{title: fmt.Sprintf("Found %d specs at %s", len(result.Candidates), u.Host),
 			lines:  []string{"Choose one. You can import the others later."},
 			cancel: cancel.run}
+		if f.source != nil {
+			c.lines = []string{"Choose a spec to review for this refresh."}
+		}
 		if len(f.warnings) > 0 {
 			c.lines = append(c.lines, warnStyle.Render("▲ Some resources could not be read."))
 			f.details = f.warnings
@@ -329,7 +399,7 @@ func (f *importFlow) discovered(m *Model, result project.SourceDiscovery, err er
 				label += " — " + candidate.Name
 			}
 			c.options = append(c.options, choiceOption{label: label, description: candidate.Location + " · " + candidate.Version,
-				run: func(m *Model) tea.Cmd { return f.read(m, &candidate, "") }})
+				run: func(m *Model) tea.Cmd { return read(m, &candidate) }})
 		}
 		f.choice = c.open()
 	}
@@ -376,8 +446,11 @@ func (f *importFlow) showProblem(err error, candidate *project.SourceCandidate) 
 	var failure *project.Error
 	errors.As(err, &failure)
 	p := &problemScreen{title: "Could not import the spec", cause: detail}
-	cancel := choiceOption{label: "Cancel import", run: func(*Model) tea.Cmd { f.reset(); return nil }}
+	cancel := f.cancelOption()
 	retry := choiceOption{label: "Try again", run: func(m *Model) tea.Cmd {
+		if f.source != nil {
+			return f.reviewRefresh(m, "", nil)
+		}
 		if candidate != nil {
 			return f.read(m, candidate, "")
 		}
@@ -407,7 +480,12 @@ func (f *importFlow) showProblem(err error, candidate *project.SourceCandidate) 
 			p.details = detail
 		}
 	}
-	if importURL(f.location) && (failure == nil || failure.ImportIssue != project.ImportLimit) {
+	if f.source != nil {
+		if p.title == "Could not import the spec" {
+			p.title = "Could not refresh the spec"
+		}
+		p.options = []choiceOption{cancel, retry}
+	} else if importURL(f.location) && (failure == nil || failure.ImportIssue != project.ImportLimit) {
 		p.options = append(p.options, f.pasteRawURL())
 	} else if failure != nil && failure.ImportIssue == project.ImportSize {
 		p.options[1] = choiceOption{label: "Choose another file", run: func(m *Model) tea.Cmd {

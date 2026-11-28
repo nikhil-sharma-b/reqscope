@@ -97,7 +97,7 @@ func TestKeysHelpShowsThisScreenThenEverywhere(t *testing.T) {
 		t.Fatalf("global keys come first:\n%s", view)
 	}
 	// What the hint bar leaves out is here: refresh has no hint.
-	wantScreen(t, m, "Re-read the API source", "Go back, close or cancel")
+	wantScreen(t, m, "Refresh the API source", "Go back, close or cancel")
 	// Read-only: keys do nothing but scroll and close, and no second
 	// overlay opens on top.
 	press(m, ":")

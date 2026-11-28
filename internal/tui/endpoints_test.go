@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/nikhil-sharma-b/reqscope/internal/project"
 	"github.com/nikhil-sharma-b/reqscope/internal/tui"
 )
@@ -303,20 +306,20 @@ func TestContractExportAndRefreshUseSelectedSource(t *testing.T) {
 
 	os.WriteFile(files[1], []byte("openapi: 3.0.3\ninfo: {title: Second, version: '1'}\npaths: {'/new': {get: {responses: {'200': {description: OK}}}}}\ncomponents: {schemas: {Second: {type: string}}}\n"), 0600)
 	press(m, "R")
-	wantScreen(t, m, "Apply the new API version?", "1 added")
+	wantScreen(t, m, "Refresh Second", "1 added", "› Keep the current spec")
 	if current, _ := project.Specifications(root); current[1].Revision != sources[1].Revision {
 		t.Fatal("preview wrote")
 	}
-	press(m, "esc")
+	press(m, "enter")
 	if current, _ := project.Specifications(root); current[1].Revision != sources[1].Revision {
 		t.Fatal("cancel wrote")
 	}
-	press(m, "R", "enter")
+	press(m, "R", "down", "enter")
 	current, _ := project.Specifications(root)
 	if len(current[1].Endpoints) != 1 || current[0].Revision != sources[0].Revision {
 		t.Fatal("refresh targeted the wrong source")
 	}
-	wantScreen(t, m, "API refreshed")
+	wantScreen(t, m, "✓ Refreshed Second")
 }
 
 func TestRefreshBlocksConflictsAndStalePreviews(t *testing.T) {
@@ -346,17 +349,188 @@ func TestRefreshBlocksConflictsAndStalePreviews(t *testing.T) {
 			press(m, "R")
 			if conflict {
 				wantScreen(t, m, "This refresh has conflicts")
-				rejectScreen(t, m, "enter apply")
+				rejectScreen(t, m, "Apply refresh")
 			} else {
-				wantScreen(t, m, "Apply the new API version?")
+				wantScreen(t, m, "› Keep the current spec", "Apply refresh")
 				write("string", "3")
+				press(m, "down")
 			}
 			press(m, "enter")
+			if !conflict {
+				wantScreen(t, m, "stale", "› Keep the current spec")
+				press(m, "enter")
+			}
 			after, _ := project.Specifications(root)
 			if before[0].Revision != after[0].Revision {
 				t.Fatal("applied a conflicting or stale preview")
 			}
 		})
+	}
+}
+
+func TestRefreshReviewsOperationChangesAndKeepsSavedInputs(t *testing.T) {
+	root := t.TempDir()
+	if _, err := project.Init(root, "Refresh", false); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "api.yaml")
+	write := func(paths string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte("openapi: 3.0.3\ninfo: {title: Pets, version: '1'}\npaths:\n"+paths), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`  /pets: {get: {summary: Before, responses: {'200': {description: OK}}}}
+  /stores: {delete: {responses: {'200': {description: OK}}}}
+`)
+	spec, err := project.ImportSpecification(root, file, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := project.SaveCase(root, project.Case{ID: uuid.NewString(), Name: "My store",
+		Request: project.RequestDraft{EndpointID: spec.Endpoints[1].ID, Module: spec.ModuleID,
+			Method: "DELETE", URL: "/stores", Query: []project.RequestField{{Name: "name", Value: "my-store"}}}}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(`  /pets: {get: {summary: After, responses: {'200': {description: OK}}}}
+  /photos: {post: {responses: {'200': {description: OK}}}}
+`)
+	m := newModel(t, root, 120, 36)
+	press(m, ":")
+	typeText(m, "refresh")
+	press(m, "enter")
+	wantScreen(t, m, "1 added", "1 removed", "1 changed", "/photos", "/stores", "/pets",
+		"summary changed", "Saved inputs are kept", "marked missing", "› Keep the current spec", "Apply refresh — removes 1 operation")
+	before, err := project.GetCase(root, saved.ID)
+	if err != nil || before.Revision != saved.Revision {
+		t.Fatalf("preview changed saved request: %+v, %v", before, err)
+	}
+	press(m, "down", "enter")
+	wantScreen(t, m, "✓ Refreshed Pets: 1 added, 1 removed, 1 changed", "/photos")
+	after, err := project.GetCase(root, saved.ID)
+	if err != nil || !after.Request.Disconnected || len(after.Request.Query) != 1 || after.Request.Query[0].Value != "my-store" {
+		t.Fatalf("refresh lost saved inputs: %+v, %v", after, err)
+	}
+}
+
+func TestRefreshDiscoversReplacementAfterApproval(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	if _, err := project.Init(root, "Refresh", false); err != nil {
+		t.Fatal(err)
+	}
+	document := func(title, path string) string {
+		return fmt.Sprintf(`{"openapi":"3.0.3","info":{"title":%q,"version":"1"},"paths":{%q:{"get":{"responses":{"200":{"description":"OK"}}}}}}`, title, path)
+	}
+	var replacementCalls atomic.Int32
+	replacement := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		replacementCalls.Add(1)
+		fmt.Fprint(w, document(strings.TrimPrefix(r.URL.Path, "/"), r.URL.Path))
+	}))
+	defer replacement.Close()
+	var state atomic.Int32
+	original := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/docs" {
+			if state.Load() == 2 {
+				fmt.Fprintf(w, `<script>SwaggerUIBundle({urls:[{url:%q,name:"Pets"},{url:%q,name:"Stores"}]})</script>`, replacement.URL+"/pets", replacement.URL+"/stores")
+			} else {
+				fmt.Fprint(w, `<script>SwaggerUIBundle({url:"/old.json"})</script>`)
+			}
+			return
+		}
+		switch state.Load() {
+		case 1:
+			fmt.Fprint(w, `<script>SwaggerUIBundle({url: runtimeSpecURL()})</script>`)
+		case 2:
+			http.NotFound(w, r)
+		default:
+			fmt.Fprint(w, document("Catalog", "/old"))
+		}
+	}))
+	defer original.Close()
+	m := newModel(t, root, 120, 36)
+	startImport(t, m, original.URL+"/docs")
+	press(m, "down", "enter", "enter")
+	before, err := project.Specifications(root)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("import failed: %v\n%s", err, screen(m))
+	}
+	state.Store(1)
+	press(m, "R")
+	wantScreen(t, m, "builds its spec URL with JavaScript", "› Keep the current spec")
+	press(m, "enter")
+	wantScreen(t, m, "/old")
+	state.Store(2)
+	press(m, "R")
+	wantScreen(t, m, replacement.URL, "› Keep the current spec")
+	if replacementCalls.Load() != 0 {
+		t.Fatal("fetched replacement before approval")
+	}
+	press(m, "down", "enter")
+	wantScreen(t, m, "Found 2 specs", "Pets", "Stores")
+	press(m, "enter")
+	wantScreen(t, m, "/old", "/pets", "› Keep the current spec")
+	press(m, "enter")
+	origins, _, err := project.InspectApprovals(root)
+	if err != nil || len(origins) != 1 {
+		t.Fatalf("keeping the current spec persisted an approval: %v, %v", origins, err)
+	}
+	press(m, "R", "down", "enter", "enter", "down", "enter")
+	wantScreen(t, m, "✓ Refreshed Catalog", "/pets")
+	after, err := project.Specifications(root)
+	if err != nil || len(after) != 1 || after[0].ID != before[0].ID || after[0].Location != replacement.URL+"/pets" {
+		t.Fatalf("did not refresh in place from the chosen spec: %v, %v", after, err)
+	}
+}
+
+func TestRefreshEscapeCancelsApplyFetch(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	if _, err := project.Init(root, "Refresh", false); err != nil {
+		t.Fatal(err)
+	}
+	var block atomic.Bool
+	started, cancelled := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if block.Load() {
+			close(started)
+			<-r.Context().Done()
+			close(cancelled)
+			return
+		}
+		fmt.Fprint(w, `{"openapi":"3.0.3","info":{"title":"Catalog","version":"1"},"paths":{}}`)
+	}))
+	defer server.Close()
+	m := newModel(t, root)
+	startImport(t, m, server.URL)
+	press(m, "down", "enter", "enter", "R")
+	wantScreen(t, m, "› Keep the current spec")
+	before, err := project.Specifications(root)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("cannot read original source: %v", err)
+	}
+	block.Store(true)
+	press(m, "down")
+	cmd := send(m, "enter")
+	result := make(chan any, 1)
+	go func() { result <- cmd() }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("apply never fetched the source")
+	}
+	press(m, "esc")
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("escape did not cancel the fetch")
+	}
+	m.Update(<-result)
+	rejectScreen(t, m, "Applying refresh", "Refreshed Catalog")
+	after, err := project.Specifications(root)
+	if err != nil || len(after) != 1 || after[0].Revision != before[0].Revision {
+		t.Fatalf("cancelled apply changed the source: %v", err)
 	}
 }
 

@@ -29,11 +29,12 @@ type SourceImportOptions struct {
 	OnResourceVisited  func()
 }
 type SourceCandidate struct {
-	Name     string         `json:"name"`
-	Location string         `json:"location"`
-	Spec     map[string]any `json:"spec,omitempty"`
-	Title    string         `json:"-"`
-	Version  string         `json:"-"`
+	Name         string         `json:"name"`
+	Location     string         `json:"location"`
+	Spec         map[string]any `json:"spec,omitempty"`
+	Title        string         `json:"-"`
+	Version      string         `json:"-"`
+	discoveryURL string
 }
 type SourceDiscovery struct {
 	Candidates      []SourceCandidate `json:"candidates"`
@@ -455,6 +456,11 @@ func discoverSource(root, raw string, opts SourceImportOptions, verify bool) (So
 	if len(result.Candidates) == 0 {
 		result.Hint = "Static discovery found no specification. Supply the raw JSON/YAML URL with --url."
 	}
+	for i := range result.Candidates {
+		if result.Candidates[i].Location != raw {
+			result.Candidates[i].discoveryURL = raw
+		}
+	}
 	return result, err
 }
 
@@ -476,11 +482,25 @@ func isImportLimit(err error) bool {
 }
 
 func ImportSource(root string, candidate SourceCandidate, preview bool, expectedDigest string, opts SourceImportOptions) (Specification, error) {
+	return importSource(root, candidate, preview, expectedDigest, opts, false)
+}
+
+func importSource(root string, candidate SourceCandidate, preview bool, expectedDigest string, opts SourceImportOptions, allowDiscovery bool) (Specification, error) {
 	if _, err := checkedSourceURL(root, candidate.Location, opts); err != nil {
 		return Specification{}, err
 	}
 	f := sourceFetcher{root: root, opts: opts}
-	r := resolver{documents: map[string][]byte{}, parsed: map[string]any{}, fetch: f.fetch}
+	r := resolver{documents: map[string][]byte{}, parsed: map[string]any{}, fetch: f.fetch, discoveryURL: candidate.discoveryURL}
+	var rootBytes []byte
+	if allowDiscovery {
+		r.fetch = func(location string) ([]byte, error) {
+			b, err := f.fetch(location)
+			if location == candidate.Location && err == nil {
+				rootBytes = b
+			}
+			return b, err
+		}
+	}
 	var v any
 	var err error
 	if candidate.Spec != nil {
@@ -499,6 +519,9 @@ func ImportSource(root string, candidate SourceCandidate, preview bool, expected
 			}
 		}
 		if current == nil {
+			if allowDiscovery {
+				return Specification{}, importFailure(ImportDiscovery, "the previously selected embedded specification is missing")
+			}
 			return Specification{}, Fail("revision_conflict", "embedded specification changed; discover again")
 		}
 		candidate = *current
@@ -516,17 +539,34 @@ func ImportSource(root string, candidate SourceCandidate, preview bool, expected
 		v, err = r.read(candidate.Location)
 	}
 	if err != nil {
-		return Specification{}, err
+		return Specification{}, refreshImportError(err, rootBytes)
 	}
 	s, err := importResolvedSpecification(root, candidate.Location, "url", &r, v, preview, expectedDigest)
-	if err != nil {
-		var failure *Error
-		if errors.As(err, &failure) && (failure.Code == "invalid_input" || failure.Code == "unsupported_format") &&
-			(opts.OnUnapprovedOrigin == nil || failure.ImportIssue == "" && failure.Code != "unsupported_format") {
+	err = refreshImportError(err, rootBytes)
+	var failure *Error
+	if errors.As(err, &failure) && (failure.Code == "invalid_input" || failure.Code == "unsupported_format") {
+		if failure.ImportIssue != ImportDiscovery && (opts.OnUnapprovedOrigin == nil || failure.ImportIssue == "" && failure.Code != "unsupported_format") {
 			return Specification{}, Fail(failure.Code, "remote contract is invalid or has missing/cyclic references; check the raw specification")
 		}
 	}
 	return s, err
+}
+
+func refreshImportError(err error, rootBytes []byte) error {
+	var failure *Error
+	if errors.As(err, &failure) && failure.ImportIssue == "" && refreshNeedsDiscovery(rootBytes) {
+		return importFailure(ImportDiscovery, "the source URL now points to Swagger UI")
+	}
+	return err
+}
+
+func refreshNeedsDiscovery(data []byte) bool {
+	if len(data) == 0 || sourceDocument(data) != nil {
+		return false
+	}
+	text := string(data)
+	candidates, resources := staticSourceConfiguration(text)
+	return len(candidates)+len(resources) > 0 || strings.Contains(text, "SwaggerUIBundle") || strings.Contains(text, "SwaggerUI(")
 }
 
 func keysCredentials(items map[string]localCredential) []string {
