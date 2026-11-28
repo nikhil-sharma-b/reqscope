@@ -117,7 +117,7 @@ func TestSavedRequestsSitUnderTheirEndpointWithTheirLastResult(t *testing.T) {
 	press(m, "j")
 	wantScreen(t, m, "✕ 1 check failed")
 	press(m, "enter")
-	wantScreen(t, m, "‹ Endpoints", "Newest 5")
+	wantScreen(t, m, "saved under GET /pets", "Newest 5")
 }
 
 // selectedOrRow reports whether one screen row holds both texts.
@@ -144,7 +144,8 @@ func TestRunningASavedRowSendsItAsSavedAndUpdatesItsResult(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("calls=%d", calls)
 	}
-	press(m, "esc")
+	// The response has focus after a send: esc steps back through the request.
+	press(m, "esc", "esc")
 	if !selectedOrRow(m, "Available pets only", "✓ just now") {
 		t.Fatalf("the row did not take the new result:\n%s", screen(m))
 	}
@@ -190,12 +191,13 @@ func TestFindCountsMatchesFiltersByVerbAndRecovers(t *testing.T) {
 func TestEndpointsFromSeveralSourcesMarkDeprecatedAndPartlySupported(t *testing.T) {
 	root := workspace(t, "http://127.0.0.1:1", "staging", false)
 	long := "/stores/{storeId}/inventory/items/{itemId}/history/adjustments/{adjustmentId}/notes"
-	for name, body := range map[string]string{
-		"pets.yaml":    "openapi: 3.0.3\ninfo: {title: Pets, version: '1'}\npaths:\n  /pets: {get: {summary: List pets, responses: {'200': {description: OK}}}}\n  /pets/legacy: {get: {summary: Old export, deprecated: true, responses: {'200': {description: OK}}}}\n",
-		"billing.yaml": "openapi: 3.0.3\ninfo: {title: Billing, version: '1'}\npaths:\n  /invoices: {get: {summary: List invoices, responses: {'200': {description: OK, content: {application/json: {schema: {oneOf: [{type: string}, {type: integer}]}}}}}}}\n  " + long + ": {get: {summary: Item notes, responses: {'200': {description: OK}}}}\n",
+	// Imported in a fixed order, so the list order the test walks is too.
+	for _, source := range []struct{ name, body string }{
+		{"pets.yaml", "openapi: 3.0.3\ninfo: {title: Pets, version: '1'}\npaths:\n  /pets: {get: {summary: List pets, responses: {'200': {description: OK}}}}\n  /pets/legacy: {get: {summary: Old export, deprecated: true, responses: {'200': {description: OK}}}}\n"},
+		{"billing.yaml", "openapi: 3.0.3\ninfo: {title: Billing, version: '1'}\npaths:\n  /invoices: {get: {summary: List invoices, responses: {'200': {description: OK, content: {application/json: {schema: {oneOf: [{type: string}, {type: integer}]}}}}}}}\n  " + long + ": {get: {summary: Item notes, responses: {'200': {description: OK}}}}\n"},
 	} {
-		file := filepath.Join(t.TempDir(), name)
-		os.WriteFile(file, []byte(body), 0600)
+		file := filepath.Join(t.TempDir(), source.name)
+		os.WriteFile(file, []byte(source.body), 0600)
 		if _, err := project.ImportSpecification(root, file, false); err != nil {
 			t.Fatal(err)
 		}
