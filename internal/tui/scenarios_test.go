@@ -6,9 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -36,27 +33,22 @@ func TestScenarioAuthorCheckRunEditDeleteAndCLIParity(t *testing.T) {
 	}))
 	defer server.Close()
 	root, c := scenarioWorkspace(t, server.URL, "staging")
+	s, err := project.SaveScenario(root, project.Scenario{ID: uuid.NewString(), Name: "Workflow", Steps: []project.ScenarioStep{
+		{ID: "first", CaseID: c.ID, Overrides: map[string]string{"value": "step"}, Extracts: map[string]string{"id": "/id"}},
+		{ID: "second", CaseID: c.ID, Bindings: map[string]project.ScenarioBinding{"value": {StepID: "first", Extract: "id"}}},
+	}}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := s.ID
 	m := newModel(t, root, 160, 50)
-	steps := "[{id: first, caseId: " + c.ID + ", overrides: {value: step}, extracts: {id: /id}}, {id: second, caseId: " + c.ID + ", bindings: {value: {stepId: first, extract: id}}}]"
-	edit := filepath.Join(t.TempDir(), "steps.sed")
-	os.WriteFile(edit, []byte("s|^name: .*|name: Workflow|\ns|^steps: \\[\\]|steps: "+steps+"|\n"), 0600)
-	captured := filepath.Join(t.TempDir(), "template")
-	editorScript(t, `cp "$1" "`+captured+`"; sed -f "`+edit+`" "$1" > "$1.new" && mv "$1.new" "$1"`)
 	press(m, "3")
-	runEditor(t, m, send(m, "n"))
-	template, _ := os.ReadFile(captured)
-	if !strings.Contains(string(template), c.ID) || !strings.Contains(string(template), "Case") {
-		t.Fatalf("the template does not list saved requests:\n%s", template)
-	}
-	id := regexp.MustCompile(`(?m)^id: (\S+)`).FindStringSubmatch(string(template))[1]
-	saved, err := project.GetScenario(root, id)
-	if err != nil || len(saved.Steps) != 2 {
-		t.Fatalf("%+v %v\n%s", saved, err, screen(m))
-	}
-	wantScreen(t, m, "Saved “Workflow”", "2 steps")
-	press(m, "v")
-	wantScreen(t, m, "“Workflow” is valid")
-	press(m, "r")
+	wantScreen(t, m, "Workflow", "2 steps")
+	press(m, ":")
+	moveTo(t, m, "Check")
+	press(m, "enter")
+	wantScreen(t, m, "Workflow is ready to run")
+	press(m, "esc", "s")
 	if len(requests) != 2 || requests[0] != "/?q=step" || requests[1] != "/?q=from-response" {
 		t.Fatalf("%v", requests)
 	}
@@ -68,14 +60,24 @@ func TestScenarioAuthorCheckRunEditDeleteAndCLIParity(t *testing.T) {
 	if code := cli.Run([]string{"scenario", "run", id, "--project", root, "--env", "staging", "--output", "json"}, strings.NewReader(""), &out, &diag); code != 0 || len(requests) != 4 || requests[2] != requests[0] || requests[3] != requests[1] {
 		t.Fatalf("%d %s %v", code, &out, requests)
 	}
+	// Editing the steps keeps a binding made by hand under another name.
+	press(m, "enter")
+	wantScreen(t, m, "uses  value")
+	if saved, _ := project.GetScenario(root, id); saved.Steps[1].Bindings["value"].Extract != "id" {
+		t.Fatalf("%+v", saved.Steps)
+	}
 	editorScript(t, `sed 's|^name: .*|name: Renamed|' "$1" > "$1.new" && mv "$1.new" "$1"`)
+	press(m, ":")
+	moveTo(t, m, "Edit as YAML…")
 	runEditor(t, m, send(m, "enter"))
 	if saved, err := project.GetScenario(root, id); err != nil || saved.Name != "Renamed" {
 		t.Fatalf("%+v %v", saved, err)
 	}
-	press(m, "d")
+	press(m, ":")
+	moveTo(t, m, "Delete…")
+	press(m, "enter")
 	wantScreen(t, m, "Delete “Renamed”?")
-	press(m, "y")
+	press(m, "down", "enter")
 	if _, err := project.GetScenario(root, id); err == nil {
 		t.Fatal("not deleted")
 	}
@@ -101,7 +103,7 @@ func productionScenario(t *testing.T, handler http.HandlerFunc, continueOnFailur
 func TestScenarioAsksBeforeEveryProductionSend(t *testing.T) {
 	var calls atomic.Int32
 	_, m := productionScenario(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); io.WriteString(w, `{}`) }, true)
-	press(m, "r")
+	press(m, "s")
 	wantScreen(t, m, "Send to production?", "paused before this step")
 	rejectScreen(t, m, "q=")
 	if calls.Load() != 0 {
@@ -117,7 +119,7 @@ func TestScenarioAsksBeforeEveryProductionSend(t *testing.T) {
 		t.Fatal("cancelling sent the next step")
 	}
 	wantScreen(t, m, "Failed", "skipped", "scenario cancelled")
-	press(m, "esc", "r", "y", "y")
+	press(m, "esc", "s", "y", "y")
 	if calls.Load() != 3 {
 		t.Fatalf("calls=%d", calls.Load())
 	}
@@ -133,7 +135,7 @@ func TestScenarioCancelsActiveTransport(t *testing.T) {
 	project.SaveScenario(root, project.Scenario{ID: uuid.NewString(), Name: "Wait", Steps: []project.ScenarioStep{{ID: "one", CaseID: c.ID}, {ID: "two", CaseID: c.ID}}}, "", false)
 	m := newModel(t, root)
 	press(m, "3")
-	cmd := send(m, "r")
+	cmd := send(m, "s")
 	done := make(chan any, 1)
 	go func() { done <- cmd() }()
 	select {
@@ -168,7 +170,7 @@ func TestScenarioAsksBeforeFollowingAProductionRedirect(t *testing.T) {
 		}
 		io.WriteString(w, `{}`)
 	}, false)
-	press(m, "r", "y")
+	press(m, "s", "y")
 	if calls.Load() != 1 {
 		t.Fatalf("calls=%d", calls.Load())
 	}
@@ -218,16 +220,23 @@ func TestScenarioLoginApprovalForTheCLI(t *testing.T) {
 	}
 	runCLI(4)
 	m := newModel(t, root, 160, 50)
-	press(m, "3", "a")
+	approve := func() {
+		press(m, ":")
+		moveTo(t, m, "Approve protected logins…")
+		press(m, "enter")
+	}
+	press(m, "3")
+	approve()
 	wantScreen(t, m, "Approve protected logins?", "/custom", server.URL+"/me", "Authorization")
 	press(m, "esc")
 	runCLI(4)
-	press(m, "a", "y")
+	approve()
+	press(m, "y")
 	runCLI(0)
 	if !authenticated.Load() {
 		t.Fatal("the CLI did not attach the approved token")
 	}
-	press(m, "r")
+	press(m, "s")
 	wantScreen(t, m, "Passed")
 	rejectScreen(t, m, token)
 }
@@ -316,7 +325,7 @@ func TestScenarioReportReopensFromHistory(t *testing.T) {
 func TestCtrlCDuringAProductionPromptStopsTheScenario(t *testing.T) {
 	var calls atomic.Int32
 	_, m := productionScenario(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); io.WriteString(w, `{}`) }, true)
-	press(m, "r")
+	press(m, "s")
 	wantScreen(t, m, "Send to production?")
 	press(m, "ctrl+c")
 	if calls.Load() != 0 {
@@ -325,6 +334,6 @@ func TestCtrlCDuringAProductionPromptStopsTheScenario(t *testing.T) {
 	wantScreen(t, m, "Failed", "scenario cancelled")
 	rejectScreen(t, m, "Running Production")
 	// Nothing is left running: a new run starts normally.
-	press(m, "esc", "r")
+	press(m, "esc", "s")
 	wantScreen(t, m, "Send to production?")
 }

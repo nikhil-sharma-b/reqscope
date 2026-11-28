@@ -10,7 +10,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/google/uuid"
 	"github.com/nikhil-sharma-b/reqscope/internal/project"
 	"go.yaml.in/yaml/v3"
 )
@@ -86,13 +85,9 @@ type scenarioApproval struct {
 func (m *Model) scenarioAction(id action) (bool, tea.Cmd) {
 	switch id {
 	case actNewScenario:
-		if m.busy != nil {
-			m.say("Wait for the running request, or press esc to cancel it")
-			return true, nil
-		}
-		s := project.Scenario{ID: uuid.NewString(), Name: "New scenario", Steps: []project.ScenarioStep{}}
-		return true, m.writeScenario(s, "")
-	case actRunScenario, actDeleteScenario, actCheckScenario, actApproveLogins:
+		m.newScenario()
+		return true, nil
+	case actRunScenario, actDeleteScenario, actCheckScenario, actApproveLogins, actDuplicateScenario:
 	default:
 		return false, nil
 	}
@@ -105,35 +100,15 @@ func (m *Model) scenarioAction(id action) (bool, tea.Cmd) {
 	case actRunScenario:
 		return true, m.runScenario(s)
 	case actDeleteScenario:
-		m.modal = &confirmModal{title: "Delete “" + s.Name + "”?", yes: "delete", danger: true, lines: []string{"The scenario is removed. Its saved requests stay."},
-			onYes: func(m *Model) tea.Cmd {
-				if _, err := project.DeleteScenario(m.root, s.ID, s.Revision, false); err != nil {
-					m.fail(err)
-					return nil
-				}
-				m.sync()
-				m.ok("Deleted “" + s.Name + "”")
-				return nil
-			}}
+		m.confirmDeleteScenario(s)
+	case actDuplicateScenario:
+		m.duplicateScenario(s)
 	case actCheckScenario:
-		if _, err := project.CheckScenario(m.root, s.ID); err != nil {
-			m.fail(err)
-		} else {
-			m.ok("“" + s.Name + "” is valid. Access is checked when it runs.")
-		}
+		m.checkScenario(s.Scenario, false)
 	case actApproveLogins:
 		m.approveLogins(s)
 	}
 	return true, nil
-}
-
-func (m *Model) editScenario(s project.ScenarioResource) tea.Cmd {
-	current, err := project.GetScenario(m.root, s.ID)
-	if err != nil {
-		m.fail(err)
-		return nil
-	}
-	return m.writeScenario(current.Scenario, current.Revision)
 }
 
 // writeScenario edits a scenario as YAML. Steps name saved requests by ID;

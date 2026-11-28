@@ -50,7 +50,7 @@ const (
 	actContract, actRefreshSource                                    action = "view-contract", "refresh-source"
 	actRunCase, actDuplicateCase, actDeleteCase, actEditCase         action = "run-case", "duplicate-case", "delete-case", "edit-case"
 	actRunScenario, actNewScenario, actDeleteScenario                action = "run-scenario", "new-scenario", "delete-scenario"
-	actCheckScenario, actApproveLogins                               action = "check-scenario", "approve-logins"
+	actCheckScenario, actApproveLogins, actDuplicateScenario         action = "check-scenario", "approve-logins", "duplicate-scenario"
 	actPin, actDeleteRun, actCompare                                 action = "pin", "delete-run", "compare"
 	actUseEnv, actNewEnv, actDeleteEnv, actAuthorize, actCredentials action = "use-environment", "new-environment", "delete-environment", "allow-cli", "credentials"
 	actSend, actSave, actEditRaw                                     action = "send", "save", "edit-json"
@@ -106,11 +106,14 @@ func actionTable() []actionDef {
 		{actDuplicateCase, "copy", "Duplicate the saved request", nil, []scope{scopeSaved}, 0},
 		{actDeleteCase, "delete", "Delete the saved request…", nil, []scope{scopeSaved}, 0},
 
-		{actRunScenario, "run", "Run the scenario", []string{"r"}, []scope{scopeScenarios}, 2},
-		{actNewScenario, "new", "Create a scenario", []string{"n"}, []scope{scopeScenarios}, 4},
-		{actCheckScenario, "check", "Check the scenario without sending anything", []string{"v"}, []scope{scopeScenarios}, 5},
-		{actApproveLogins, "approve logins", "Review protected login values the CLI may use", []string{"a"}, []scope{scopeScenarios}, 6},
-		{actDeleteScenario, "delete", "Delete the scenario", []string{"d"}, []scope{scopeScenarios}, 7},
+		{actRunScenario, "run", "Run the scenario", []string{"s"}, []scope{scopeScenarios}, 2},
+		{actNewScenario, "new", "Create a scenario", []string{"n"}, []scope{scopeScenarios}, 0},
+		// Check, approval, duplicate and delete are in the scenario's : menu;
+		// approving and deleting ask first.
+		{actCheckScenario, "check", "Check what blocks the scenario running", nil, []scope{scopeScenarios}, 0},
+		{actApproveLogins, "approve logins", "Review protected login values the CLI may use…", nil, []scope{scopeScenarios}, 0},
+		{actDuplicateScenario, "copy", "Duplicate the scenario", nil, []scope{scopeScenarios}, 0},
+		{actDeleteScenario, "delete", "Delete the scenario…", nil, []scope{scopeScenarios}, 0},
 
 		{actPin, "pin", "Pin or unpin the run", []string{"p"}, []scope{scopeHistory}, 2},
 		{actCompare, "mark", "Mark or unmark a run for comparison", []string{"space"}, []scope{scopeHistory}, 4},
@@ -174,6 +177,7 @@ var contexts = map[string][]scope{
 	"form":         {scopeForm, scopeRequest, scopeNav, scopeGlobal},
 	"response":     {scopeResponse, scopeRequest, scopeNav, scopeGlobal},
 	"contract":     {scopeContract, scopeNav, scopeGlobal},
+	"steps":        {scopeNav, scopeGlobal},
 }
 
 // KeyConfig is the optional keys.yaml: action names mapped to key lists. An

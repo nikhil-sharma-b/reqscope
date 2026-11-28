@@ -32,6 +32,12 @@ func (m *Model) actionsMenu() modal {
 		if c, ok := m.selectedCase(); ok {
 			return m.savedMenu(c)
 		}
+	case m.scen != nil:
+		return m.scenarioEditorMenu()
+	case m.screen == browseScreen && m.tab == scenariosTab:
+		if s, ok := m.selectedScenario(); ok {
+			return m.scenarioMenu(s)
+		}
 	case m.tab == historyTab:
 		if r, ok := m.selectedRun(); ok {
 			return m.runActions(r, nil)

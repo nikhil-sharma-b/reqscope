@@ -26,6 +26,11 @@ func keyMsg(s string) tea.KeyPressMsg {
 	if k, ok := named[s]; ok {
 		return tea.KeyPressMsg(k)
 	}
+	if rest, ok := strings.CutPrefix(s, "alt+"); ok {
+		k := tea.Key(keyMsg(rest))
+		k.Mod |= tea.ModAlt
+		return tea.KeyPressMsg(k)
+	}
 	if rest, ok := strings.CutPrefix(s, "ctrl+"); ok {
 		return tea.KeyPressMsg{Code: []rune(rest)[0], Mod: tea.ModCtrl}
 	}

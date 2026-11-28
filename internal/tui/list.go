@@ -789,14 +789,18 @@ func (m *Model) filteredScenarios() []project.ScenarioResource {
 func (m *Model) scenarioSource() source {
 	items := m.filteredScenarios()
 	src := source{n: len(items), header: noHeaders}
+	// The result column follows the step count, so on a narrow screen it
+	// moves left rather than off the edge (N8).
 	src.render = func(i, width int, selected bool) string {
 		s := items[i]
 		steps := fmt.Sprintf("%d step%s", len(s.Steps), plural(len(s.Steps), "", "s"))
-		return row([]span{sp(s.Name, bold), plain("  "), sp(steps, quiet)}, width, selected)
+		nameW := min(32, max(16, width-40))
+		return row([]span{sp(pad(clip(s.Name, nameW-2), nameW), bold), sp(pad(steps, 11), quiet), m.scenarioResult(s)}, width, selected)
 	}
 	src.empty = m.noMatch()
 	if len(m.data.scenarios) == 0 {
-		src.empty = []string{"No scenarios yet.", "", hint(m.keyName(actNewScenario), "chain saved requests into a scenario")}
+		src.empty = []string{accent.Render("› ") + bold.Render("New scenario…"), "", "No scenarios yet",
+			quiet.Render("A scenario runs saved requests in order and passes values between them.")}
 	}
 	return src
 }

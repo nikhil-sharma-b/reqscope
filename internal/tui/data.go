@@ -34,6 +34,8 @@ type workspace struct {
 	caseRuns  map[string]project.Run
 	caseGen   int
 	scenarios []project.ScenarioResource
+	// scenarioRuns is each scenario's latest run, by scenario ID.
+	scenarioRuns map[string]project.Run
 	// modules names each API by its title, for people rather than UUIDs.
 	modules    map[string]string
 	moduleList []string
@@ -45,19 +47,20 @@ type workspace struct {
 }
 
 type loadedMsg struct {
-	gen       int
-	env       string
-	fp        project.Fingerprint
-	snapshot  *project.Snapshot
-	specs     *[]project.Specification
-	cases     *[]project.CaseResource
-	caseRuns  map[string]project.Run
-	scenarios *[]project.ScenarioResource
-	review    *project.AccessReview
-	reviewErr error
-	credDone  bool
-	credErr   error
-	errs      []error
+	gen          int
+	env          string
+	fp           project.Fingerprint
+	snapshot     *project.Snapshot
+	specs        *[]project.Specification
+	cases        *[]project.CaseResource
+	caseRuns     map[string]project.Run
+	scenarios    *[]project.ScenarioResource
+	scenarioRuns map[string]project.Run
+	review       *project.AccessReview
+	reviewErr    error
+	credDone     bool
+	credErr      error
+	errs         []error
 }
 
 // loadWorkspace reads only the areas whose fingerprint moved since prev. It
@@ -100,6 +103,7 @@ func loadWorkspace(root, env string, prev project.Fingerprint, prevReviewEnv str
 	if fp.Scenarios != prev.Scenarios {
 		if flows, err := project.Scenarios(root); err == nil {
 			msg.scenarios = &flows
+			msg.scenarioRuns, _ = project.LatestScenarioRuns(root)
 		} else {
 			msg.errs = append(msg.errs, err)
 		}
@@ -144,6 +148,9 @@ func (m *Model) refreshCaseRuns() {
 		m.data.caseRuns = runs
 		m.data.caseGen++
 	}
+	if runs, err := project.LatestScenarioRuns(m.root); err == nil {
+		m.data.scenarioRuns = runs
+	}
 }
 
 // reloadAll forgets every fingerprint so each area is read again.
@@ -179,6 +186,7 @@ func (m *Model) applyLoad(msg loadedMsg) {
 	}
 	if msg.scenarios != nil {
 		m.data.scenarios = *msg.scenarios
+		m.data.scenarioRuns = msg.scenarioRuns
 	}
 	if msg.review != nil && msg.env == m.data.activeEnv {
 		m.data.review, m.data.reviewErr, m.data.reviewEnv = *msg.review, msg.reviewErr, msg.env

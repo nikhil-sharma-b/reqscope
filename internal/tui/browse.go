@@ -48,6 +48,16 @@ func (m *Model) browseView(width, height int) []string {
 		return list(width, true)
 	}
 	// Below the split width one pane shows at a time: whichever has focus.
+	// Scenarios are short, so their steps show under the list instead (N8).
+	if width < splitWidth && m.tab == scenariosTab && !m.detailFocus && m.listLen() > 0 {
+		top := min(height/2, m.listLen()+4)
+		listLines := m.listView(width-4, top-2)
+		l := &m.lists[m.tab]
+		upper := drawPane(pane{title: title, count: m.paneCount(), lines: listLines,
+			scroll: scrollInfo{l.offset, l.page, m.listLen()}, focused: true}, width, top)
+		body, _ := m.detailLines(width-4, height-top-2)
+		return append(upper, drawPane(pane{title: m.previewTitle(), lines: body}, width, height-top)...)
+	}
 	if width < splitWidth {
 		if m.detailFocus {
 			return preview(width, true)
@@ -533,38 +543,9 @@ func (m *Model) scenarioNames(refs []string) []string {
 }
 
 func (m *Model) scenarioPreview(s project.ScenarioResource, width int) []string {
-	mode := "Stops at the first failed step"
-	if s.ContinueOnFailure {
-		mode = "Runs every step, even after a failure"
-	}
-	lines := []string{bold.Render(s.Name), quiet.Render(mode), "", section("Steps")}
-	for i, step := range s.Steps {
-		name := step.CaseID
-		for _, c := range m.data.cases {
-			if c.ID == step.CaseID {
-				name = c.Name
-			}
-		}
-		lines = append(lines, row([]span{sp(fmt.Sprintf("%2d  ", i+1), quiet), sp(step.ID, bold), plain("  "), plain(name)}, width, false))
-		var notes []string
-		for name, b := range step.Bindings {
-			notes = append(notes, "uses "+b.StepID+"."+b.Extract+" as "+name)
-		}
-		for name := range step.Extracts {
-			notes = append(notes, "keeps "+name)
-		}
-		for name := range step.SecretExtracts {
-			notes = append(notes, "keeps protected "+name)
-		}
-		sort.Strings(notes)
-		for _, n := range notes {
-			lines = append(lines, quiet.Render("      "+clip(n, width-6)))
-		}
-	}
-	if len(s.Steps) == 0 {
-		lines = append(lines, quiet.Render("No steps yet."))
-	}
-	return lines
+	lines := []string{quiet.Render(clip(scenarioFile(s.ID), width)), ""}
+	lines = append(lines, m.scenarioStepLines(s.Scenario, width)...)
+	return append(lines, "", quiet.Render(clip("Enter opens the steps. "+m.keyName(actRunScenario)+" runs every step in order.", width)))
 }
 
 func (m *Model) envName(id string) string {
@@ -616,7 +597,9 @@ func (m *Model) openSelection() tea.Cmd {
 		}
 	case scenariosTab:
 		if s, ok := m.selectedScenario(); ok {
-			return m.editScenario(s)
+			m.openScenarioEditor(s)
+		} else if len(m.data.scenarios) == 0 {
+			m.newScenario()
 		}
 	case historyTab:
 		if len(m.marked) == 2 {

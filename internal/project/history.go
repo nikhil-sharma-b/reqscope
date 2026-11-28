@@ -214,6 +214,33 @@ func LatestCaseRuns(root string) (map[string]Run, error) {
 	return out, err
 }
 
+// LatestScenarioRuns is each scenario's latest run summary, by scenario ID,
+// with its step report but without bodies or headers.
+func LatestScenarioRuns(root string) (map[string]Run, error) {
+	out := map[string]Run{}
+	err := historyDB(root, func(db *sql.DB) error {
+		rows, e := db.Query("SELECT id,case_id,pinned,evidence FROM runs WHERE case_id='' AND json_extract(CAST(evidence AS TEXT),'$.scenarioId') IS NOT NULL ORDER BY seq")
+		if e != nil {
+			return e
+		}
+		defer rows.Close()
+		for rows.Next() {
+			r, e := scanRun(rows)
+			if e != nil {
+				return e
+			}
+			if r.Scenario != nil {
+				for i := range r.Scenario.Steps {
+					r.Scenario.Steps[i].Exchange = Exchange{Status: r.Scenario.Steps[i].Exchange.Status}
+				}
+			}
+			out[r.ScenarioID] = r
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 type runScanner interface{ Scan(...any) error }
 
 func scanRun(row runScanner) (r Run, err error) {

@@ -147,6 +147,9 @@ type Model struct {
 	editorSeq  int
 	editorWait *editorWait
 
+	// scen is the scenario editor, over the Scenarios place.
+	scen *scenarioEditor
+
 	scenarioEvents    chan tea.Msg
 	scenarioApprovals chan scenarioApproval
 	scenarioPaused    bool
@@ -387,6 +390,9 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 	if m.envs != nil {
 		return m.envs.update(m, msg)
 	}
+	if m.scen != nil {
+		return m.scen.update(m, msg)
+	}
 	// A field being typed in takes Esc before a running request does.
 	if handled, cmd := m.inputKey(msg); handled {
 		return cmd
@@ -411,6 +417,9 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 func (m *Model) context() string {
 	if m.envs != nil {
 		return "environments"
+	}
+	if m.scen != nil {
+		return "steps"
 	}
 	if m.screen == contractScreen && m.contractPage() != nil {
 		return "contract"
@@ -620,6 +629,7 @@ func slicesContains(list []scope, s scope) bool {
 
 func (m *Model) switchTab(t tabID) {
 	m.envs = nil
+	m.scen = nil
 	m.screen = browseScreen
 	m.contract = nil
 	m.tab = t
@@ -702,6 +712,10 @@ func (m *Model) workspaceView(width, height int) []string {
 	}
 	bodyHeight := height - 3
 	var body []string
+	if m.scen != nil {
+		lines := append(m.header(width), m.scenarioEditorView(width, bodyHeight)...)
+		return append(lines, m.composeBar(m.scenarioEditorHints(), nil, width))
+	}
 	if m.screen == requestScreen && m.req != nil {
 		body = m.requestView(width, bodyHeight)
 	} else if m.screen == contractScreen && m.contractPage() != nil {
@@ -1110,6 +1124,18 @@ func (m *Model) browseHints() []string {
 			hints = append(hints, m.hint(k, "find", hintPlain))
 		}
 		return append(hints, m.hint("esc", "back to Endpoints", hintPlain))
+	case m.tab == scenariosTab && len(m.data.scenarios) == 0:
+		return []string{m.hint(m.keyName(actOpen), "create", hintPrimary)}
+	case m.tab == scenariosTab && m.listLen() > 0 && !m.lists[m.tab].filtering:
+		tone := hintPlain
+		if e, ok := m.envByID(m.data.activeEnv); ok && e.Classification == "production" {
+			tone = hintDanger
+		}
+		hints := []string{m.hint(m.keyName(actOpen), "open steps", hintPrimary)}
+		if k := m.keys.key(actRunScenario); k != "" {
+			hints = append(hints, m.hint(k, "run", tone))
+		}
+		return append(hints, m.hint(m.keyName(actPalette), "actions", hintPlain))
 	case m.context() == "saved":
 		tone := hintPlain
 		if e, ok := m.envByID(m.data.activeEnv); ok && e.Classification == "production" {
