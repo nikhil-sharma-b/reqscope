@@ -6,16 +6,18 @@
 
 **Blocked by:** 04 — Welcome and project setup; 05 — Endpoints with saved requests under their endpoint; 09 — Safety gates
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Import from Welcome or the Endpoints empty state opens I1; the header stays hidden until a project exists
-- [ ] I1 one field takes a Swagger UI page, raw OpenAPI URL or file path; tab opens a file picker
-- [ ] I2/I3 user info, secret-looking query parameters (api_key, token, access_token, sig) and #fragments are rejected on the field row before anything is fetched; enter stays disabled until valid
-- [ ] I4 the first fetch from a new origin is the 09 gate; I6 an origin found mid-discovery stops the same way; the safe choice is selected
-- [ ] I5 the hint bar message counts visited resources; esc cancels back to I1 with the URL kept
-- [ ] I7 several documents: a Choice list; I8 none: candidates so far and the raw URL advice
-- [ ] I9 preview shows operation and schema counts, diagnostics and unsupported constructs; nothing is written until the user chooses import
-- [ ] I10 success is a ✓ message on Endpoints
-- [ ] F1–F5 limits exceeded, reference cycle, missing reference, spec too large and JavaScript-dependent Swagger UI use the Problem layout
-- [ ] At 80×24 matches N5
-- [ ] Tests import from a file and from local servers, including a rejected URL and a failure
+**Implementation:** `a6aac93` — `make check` and `make test` passed. Import approvals use the existing project-local access store, and the importer retains its existing fetch limits.
+
+- [x] Import from Welcome or the Endpoints empty state opens I1; the header stays hidden until a project exists
+- [x] I1 one field takes a Swagger UI page, raw OpenAPI URL or file path; tab opens a file picker
+- [x] I2/I3 user info, secret-looking query parameters (api_key, token, access_token, sig) and #fragments are rejected on the field row before anything is fetched; enter stays disabled until valid
+- [x] I4 the first fetch from a new origin is the 09 gate; I6 an origin found mid-discovery stops the same way; the safe choice is selected
+- [x] I5 the hint bar message counts visited resources; esc cancels back to I1 with the URL kept
+- [x] I7 several documents: a Choice list; I8 none: candidates so far and the raw URL advice
+- [x] I9 preview shows operation and schema counts, diagnostics and unsupported constructs; nothing is written until the user chooses import
+- [x] I10 success is a ✓ message on Endpoints
+- [x] F1–F5 limits exceeded, reference cycle, missing reference, spec too large and JavaScript-dependent Swagger UI use the Problem layout
+- [x] At 80×24 matches N5
+- [x] Tests import from a file and from local servers, including a rejected URL and a failure
