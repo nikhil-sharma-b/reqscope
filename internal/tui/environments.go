@@ -507,6 +507,8 @@ func (c *credentialList) actions(s project.SecretState) modal {
 	}}).open()
 }
 
+// confirmDelete asks before a credential's value leaves this machine, with
+// Keep selected.
 func (c *credentialList) confirmDelete(name string) modal {
 	return (&choiceModal{title: "Delete " + name + "?", back: c,
 		lines: []string{"The CLI loses access to this environment until you allow it again."},

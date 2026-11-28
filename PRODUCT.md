@@ -26,7 +26,7 @@ Runs in a developer's terminal beside an editor. Project = `reqscope.yaml` plus 
 
 ## Capabilities and Constraints
 
-- Tabs today: Endpoints, Saved, Scenarios, History, Environments; Browse and Request screens.
+- Places today: 1 Endpoints (saved requests listed under their endpoint), 2 History, 3 Scenarios; environments are chosen with `e` and managed from that picker.
 - Non-negotiable in spirit, open to richer redesign: safety model (origin approvals, protected credentials, production classification), keyboard-only operation, local-first files, CLI parity.
 - Contract support is deliberately partial; the UI must not imply full validation.
 

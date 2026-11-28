@@ -475,7 +475,7 @@ func (m *Model) requestAction(id action) (bool, tea.Cmd) {
 		m.removeRow(d)
 	case actMethodCycle:
 		if d.request.EndpointID != "" {
-			m.say("This request follows the contract, so its method is fixed")
+			m.say("This request follows the contract, so its method is fixed. Start a blank request with " + m.keyName(actNewRequest) + " on Endpoints to choose one.")
 			return true, nil
 		}
 		methods := []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
@@ -506,7 +506,7 @@ func (m *Model) requestAction(id action) (bool, tea.Cmd) {
 		case d.exchange == nil:
 			m.say("Nothing to copy yet. Send the request, then copy its body.")
 		case d.exchange.Binary || d.exchange.BodyWithheld:
-			m.say("A binary body cannot be copied as text")
+			m.say("A binary body cannot be copied as text. Copy its URL with " + m.keyName(actCopyURL) + " and fetch it outside Reqscope.")
 		default:
 			m.ok("Copied the response body")
 			return true, tea.SetClipboard(d.exchange.Body)
@@ -526,7 +526,7 @@ func (m *Model) requestAction(id action) (bool, tea.Cmd) {
 		m.say("Request cleared")
 	case actReloadCase:
 		if d.caseRes == nil {
-			m.say("Only a saved request can be reloaded")
+			m.say("Only a saved request can be reloaded. Save this one first with " + m.keyName(actSave) + ".")
 			return true, nil
 		}
 		current, err := project.GetCase(m.root, d.caseRes.ID)
@@ -702,7 +702,7 @@ func (m *Model) removeRow(d *draft) {
 			r.Body = ""
 		}
 	default:
-		m.say("Nothing to remove here")
+		m.say("Only rows you added, and values you typed, can be removed")
 	}
 }
 

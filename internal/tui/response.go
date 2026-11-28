@@ -345,8 +345,6 @@ func failureFlash(f *project.TransportFailure) string {
 	return map[string]string{"timeout": "Timed out", "dns": "DNS lookup failed", "refused": "Connection refused", "tls": "TLS error", "closed": "Connection closed"}[f.Kind]
 }
 
-// contractLines are the contract result under the body: one summary line,
-// then each mismatch or rule that was not validated.
 // contractLines is the Contract section under a response: its heading, the
 // verdict with a glyph that reads without colour, then each mismatch as
 // FieldRows.

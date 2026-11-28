@@ -71,7 +71,7 @@ var (
 	getStyle, postStyle, putStyle, patchStyle         lipgloss.Style
 	delStyle, neutralStyle, selBG                     lipgloss.Style
 	okBadge, warnBadge, badBadge, infoBadge, prod     lipgloss.Style
-	cursorStyle, borderStyle, tabPill, keyStyle       lipgloss.Style
+	cursorStyle, borderStyle, keyStyle                lipgloss.Style
 	selection                                         token
 	onAccent                                          token
 )
@@ -143,7 +143,6 @@ func applyTheme(th Theme, d display) {
 	selBG = selectedStyle(lipgloss.NewStyle())
 	okBadge, infoBadge, warnBadge, badBadge = badge(th.OK), badge(th.Info), badge(th.Warn), badge(th.Danger)
 	prod = badge(th.Danger)
-	tabPill = badge(th.Accent)
 	cursorStyle = lipgloss.NewStyle().Reverse(true)
 }
 

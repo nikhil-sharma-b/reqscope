@@ -948,7 +948,7 @@ func (m *Model) hint(key, label string, tone hintTone) string {
 
 // hintBar is the last row: at most four hints for what has focus, ? last
 // when there is room for it among the four, and one message on the right.
-// A message wins over hints, which drop from the right; ? never drops.
+// A message wins over hints, which drop from the right before ? does.
 func (m *Model) hintBar(width int) string {
 	hints := m.footerHints()
 	var help []string

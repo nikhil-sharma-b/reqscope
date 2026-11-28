@@ -164,7 +164,7 @@ func (f *importFlow) previewRefresh(m *Model, p project.RefreshPreview, candidat
 	}
 
 	keep := f.cancelOption()
-	c := &choiceModal{title: title, lines: lines, options: []choiceOption{keep}, cancel: keep.run, escLabel: "back", bleed: true}
+	c := &choiceModal{title: title, lines: lines, options: []choiceOption{keep}, cancel: keep.run, escLabel: "back"}
 	if len(p.Conflicts) > 0 {
 		hidden = true
 		c.title = "This refresh has conflicts"

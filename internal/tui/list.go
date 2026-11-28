@@ -13,7 +13,7 @@ import (
 	"github.com/nikhil-sharma-b/reqscope/internal/project"
 )
 
-// listState is the cursor, scroll position and filter of one tab's list.
+// listState is the cursor, scroll position and filter of one place's list.
 type listState struct {
 	cursor, offset int
 	filter         *textInput
@@ -59,9 +59,8 @@ func (l *listState) cursorItem(m *Model) int {
 	return n
 }
 
-// source describes the current tab's rows without building them all: rows
-// are rendered one at a time, and only the ones on screen.
-// source is a list as the screen draws it. Each row starts with a two-cell
+// source is a list as the screen draws it, without building every row:
+// rows are rendered one at a time, and only the ones on screen. Each row starts with a two-cell
 // marker column (› on the selection, or what mark puts there) and a space;
 // render draws the rest. Header rows are drawn whole, one cell in.
 type source struct {
@@ -258,8 +257,11 @@ func markerColumn(src source, i int, selected, focused bool) string {
 			style = accentBold
 		}
 	}
+	// A sticky mark (● unsaved) stands in for › only while the fill shows
+	// the selection; an unfocused list keeps the › so the selection stays
+	// visible.
 	if src.mark != nil {
-		if t, s, sticky := src.mark(i); t != "" && (sticky || !selected) {
+		if t, s, sticky := src.mark(i); t != "" && (!selected || sticky && focused) {
 			text, style = t, s
 		}
 	}
@@ -639,7 +641,7 @@ func (m *Model) endpointSource() source {
 			return m.caseRow(m.data.cases[r.c], r.match < 0, width, selected)
 		}
 		e := c.matches[r.match]
-		pathWidth := endpointPathWidth(width)
+		pathWidth := endpointPathWidth(width, c.pathWidth)
 		path := clip(e.Path, pathWidth)
 		verb, pathStyle, summary := methodStyle(e.Method), lipglossPlain, []span{sp(e.Summary, quiet)}
 		if deprecated, _ := e.Operation["deprecated"].(bool); deprecated {
@@ -712,10 +714,14 @@ func methodRank(method string) int {
 	return 99
 }
 
-// endpointPathWidth is the path column of an endpoint row: 20 cells, the
-// longest paths cut at the right, narrower only when the row has no room.
-func endpointPathWidth(width int) int {
-	return max(8, min(20, width-8-12))
+// endpointPathWidth is the path column of an endpoint row: 20 cells up to
+// the width of a full-screen list at 80 columns, the longest paths cut at
+// the right; wider lists give longer paths the extra room, and a narrower
+// row shrinks it.
+func endpointPathWidth(width, longest int) int {
+	const reference, row = 20, 74
+	column := reference + max(0, min(longest-reference, width-row))
+	return max(8, min(column, width-8-12))
 }
 
 // lastResult is how a saved request last went: ✓ and when, ✕ and the checks
@@ -1002,7 +1008,7 @@ func (m *Model) historySource() source {
 				glyph = "✕"
 			}
 			status, tone = fmt.Sprintf("%s %d", glyph, code), statusStyle(code)
-		case r.Outcome == "cancelled" || r.Outcome == "skipped":
+		case skipped(r.Outcome):
 			status, tone = "– ---", quiet
 		case passed(r.Outcome):
 			status, tone = "✓ ---", okStyle
@@ -1021,7 +1027,7 @@ func (m *Model) historySource() source {
 			spans = append(spans, sp(pad(method, 7), methodStyle(method)), plain(" "), sp(pad(clip(path, pathWidth), pathWidth), pathStyle))
 		}
 		spans = append(spans, plain(" "), sp(pad(clip(m.envName(r.Environment), envWidth), envWidth), quiet),
-			plain(" "), sp(when(r.StartedAt, m.clock()), quiet))
+			plain(" "), sp(runTime(r.StartedAt, m.clock()), quiet))
 		return row(spans, width, selected)
 	}
 	src.mark = func(i int) (string, lipglossStyle, bool) {
@@ -1052,11 +1058,14 @@ func outcomeStyle(outcome string) lipglossStyle {
 	switch {
 	case passed(outcome):
 		return okStyle
-	case outcome == "cancelled" || outcome == "skipped":
+	case skipped(outcome):
 		return quiet
 	}
 	return badStyle
 }
+
+// skipped is true for the outcomes of runs that never finished sending.
+func skipped(outcome string) bool { return outcome == "cancelled" || outcome == "skipped" }
 
 // shortURL drops the scheme; the host and path are what tell runs apart.
 func shortURL(raw string) string {

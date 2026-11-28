@@ -837,7 +837,7 @@ func (m *Model) requestView(width, height int) []string {
 	gate, stopped := m.inlineGate(d)
 	if stopped {
 		title, text, below, _ := gate.notice(m, width-2)
-		lines = append(lines, noticeBox(title, text, width, badStyle)...)
+		lines = append(lines, noticeBox(title, text, width, m.gate.noticeTone())...)
 		if len(below) > 0 {
 			lines = append(lines, "")
 			for _, l := range below {

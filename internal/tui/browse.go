@@ -116,6 +116,8 @@ func (m *Model) previewLines(width int) []string {
 	return nil
 }
 
+// previewContent is what the preview says about the selection: an
+// endpoint's contract, a saved request or a scenario.
 func (m *Model) previewContent(width int) []string {
 	if m.listLen() == 0 {
 		if m.place == endpointsPlace && !m.schemas && !m.importFirst() {

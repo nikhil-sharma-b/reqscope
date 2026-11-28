@@ -261,7 +261,7 @@ func (m *Model) contractAction(id action) (bool, tea.Cmd) {
 		case ok && r.ref != "":
 			m.followRef(p, r.ref)
 		default:
-			m.say("Nothing to expand here")
+			m.say("Only rows marked ▸ expand")
 		}
 	case actFollowRef:
 		if ok && r.ref != "" {

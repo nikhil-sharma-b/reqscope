@@ -40,7 +40,7 @@ func (m *Model) runMetadata(r project.Run) string {
 	if r.Response.Status != 0 {
 		status = strconv.Itoa(r.Response.Status)
 	}
-	return status + " · " + m.envName(r.Environment) + " · " + when(r.StartedAt, m.clock())
+	return status + " · " + m.envName(r.Environment) + " · " + runTime(r.StartedAt, m.clock())
 }
 
 // historyView is History as a single column without a border (H1): the
@@ -174,7 +174,7 @@ func (m *Model) reopenRun(r project.Run) {
 	m.scratchN++
 	d := newDraft("new:"+strconv.Itoa(m.scratchN), request)
 	d.label = m.runTitle(full)
-	d.fromHistory = "from the run of " + when(r.StartedAt, m.clock()) + " in History"
+	d.fromHistory = "from the run of " + runTime(r.StartedAt, m.clock()) + " in History"
 	if e != nil {
 		contract, guided := project.EndpointDraft(*e)
 		d.guided, d.contractType = guided, contract.ContentType

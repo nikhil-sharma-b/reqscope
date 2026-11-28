@@ -151,6 +151,28 @@ func (m *Model) stopWaiting() {
 	}
 }
 
+// notSaved says why an edited document was not applied and holds the text
+// until the person chooses: edit it again (selected), or discard it. Esc
+// keeps the choice open, since closing would lose what was typed.
+func notSaved(err error, again func(m *Model) tea.Cmd) *choiceModal {
+	lines := []string{}
+	for _, line := range wrap(sentence(err.Error()), 60) {
+		lines = append(lines, badStyle.Render(line))
+	}
+	lines = append(lines, "", quiet.Render("Your text is kept until you choose."))
+	c := &choiceModal{title: "Not saved", lines: lines, options: []choiceOption{
+		{label: "Edit again", run: again},
+		{label: "Discard your text", consequence: "your edits are lost", destructive: true,
+			run: func(m *Model) tea.Cmd { m.say("Discarded; nothing changed"); return nil }},
+	}}
+	c.cancel = func(m *Model) tea.Cmd {
+		m.modal = c
+		m.say("Choose Edit again, or Discard your text to drop it")
+		return nil
+	}
+	return c.open()
+}
+
 // editText edits a document and applies it. When applying fails, the error
 // is shown with a way back into the editor that keeps what was typed.
 func (m *Model) editText(text, ext string, apply func(m *Model, text string) (tea.Cmd, error)) tea.Cmd {
@@ -167,13 +189,7 @@ func (m *Model) editText(text, ext string, apply func(m *Model, text string) (te
 			}
 			cmd, err := apply(m, edited)
 			if err != nil {
-				lines := []string{}
-				for _, line := range wrap(sentence(err.Error()), 70) {
-					lines = append(lines, badStyle.Render(line))
-				}
-				lines = append(lines, "", quiet.Render("Your text is kept. Edit it again to fix this, or close to discard it."))
-				m.modal = &viewerModal{title: "Not saved", lines: lines, width: 76,
-					extra: []extraKey{{"e", "edit again", func(m *Model) tea.Cmd { return edit(edited) }}}}
+				m.modal = notSaved(err, func(m *Model) tea.Cmd { return edit(edited) })
 			}
 			return cmd
 		})

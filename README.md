@@ -231,8 +231,9 @@ always backs out with nothing sent. Scenario steps that send to production
 ask the same way.
 
 Scenarios, saved request details and contract changes open in your editor as
-commented YAML. If what you save does not validate, the error is shown and `e`
-reopens the editor with your text. Environments, credentials and history
+commented YAML. If what you save does not validate, the error is shown with
+**Edit again** selected, which reopens the editor with your text; **Discard
+your text** drops it, and esc keeps the choice open. Environments, credentials and history
 limits use forms inside the app.
 
 The interface is built for large APIs: drawing and moving never read files or

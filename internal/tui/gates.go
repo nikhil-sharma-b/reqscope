@@ -25,6 +25,9 @@ type gate struct {
 	blocked string
 	// notSent is what the response pane says while a send waits.
 	notSent string
+	// production marks G1, G5 and G6, whose Notice is in danger; the gates
+	// that wait for a fix (G2–G4) are in warn.
+	production bool
 }
 
 // openGate shows g's overlay and remembers it as the gate on screen.
@@ -58,6 +61,15 @@ func (m *Model) inlineGate(d *draft) (noticeGate, bool) {
 	return n, ok
 }
 
+// noticeTone is the colour of g's Notice: danger before a production send,
+// warn while a send waits for a fix.
+func (g *gate) noticeTone() lipglossStyle {
+	if g.production {
+		return badStyle
+	}
+	return warnStyle
+}
+
 // noticeBox is a blocking Notice across width: the tone's glyph and the
 // title in the tone, then the text muted, two cells in from the border.
 func noticeBox(title string, text []string, width int, tone lipglossStyle) []string {
@@ -84,11 +96,15 @@ func leadText(lines []string) []string {
 	return lines
 }
 
+// notice is G1 as a Notice: the question and what y does, without the
+// method and URL the request line already shows.
 func (c *confirmModal) notice(m *Model, width int) (string, []string, []string, []string) {
 	_, _, hints := c.content(m, width, 10)
 	return c.title, leadText(c.lines), nil, hints
 }
 
+// notice is a gate's Choice as a Notice: its lines in the box, its options
+// under it with the safe one selected.
 func (c *choiceModal) notice(m *Model, width int) (string, []string, []string, []string) {
 	var below []string
 	for i, o := range c.options {
@@ -101,6 +117,8 @@ func (c *choiceModal) notice(m *Model, width int) (string, []string, []string, [
 	return c.title, c.lines, below, []string{hint("enter", "choose"), hint("↑↓", "move"), hint("esc", esc)}
 }
 
+// notice is G5 or G6 as a Notice: what to type in the box, and the
+// environment field under it with ✕ when the name did not match.
 func (t *typedNameModal) notice(m *Model, width int) (string, []string, []string, []string) {
 	_, _, hints := t.content(m, width, 10)
 	value := t.input.view(width-fieldLabel-6, true)
@@ -285,12 +303,12 @@ func (m *Model) productionGate(key, path string, p project.PreparedRequest, onYe
 	env := m.activeEnvName()
 	switch strings.ToUpper(p.Method) {
 	case "GET", "HEAD", "OPTIONS":
-		return &gate{key: key, notSent: "Not sent. Waiting for your answer.", modal: &confirmModal{
+		return &gate{key: key, production: true, notSent: "Not sent. Waiting for your answer.", modal: &confirmModal{
 			title: "Send this request to " + env + "?", yes: "send to " + env, danger: true,
 			lines: []string{"It only reads data. Press y to send or esc to cancel.", "", methodStyle(p.Method).Render(p.Method) + "  " + p.URL},
 			onYes: onYes, onNo: onNo}}
 	default:
-		g := &gate{key: key, notSent: "Not sent. Type the environment name."}
+		g := &gate{key: key, production: true, notSent: "Not sent. Type the environment name."}
 		g.modal = &typedNameModal{gate: g, name: env, input: newInput("", env),
 			title: p.Method + " " + path + " changes data in " + env,
 			lines: []string{"Type " + env + " and press enter to send. esc cancels.", "Nothing is sent until the name matches.", "", methodStyle(p.Method).Render(p.Method) + "  " + p.URL},

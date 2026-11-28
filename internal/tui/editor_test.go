@@ -98,7 +98,17 @@ func TestWholeRequestEditsAsJSON(t *testing.T) {
 	wantScreen(t, m, "Request updated", "PATCH", "/raw")
 	editorScript(t, `printf '%s' '{"unknown":true}' > "$1"`)
 	runEditor(t, m, send(m, "E"))
-	wantScreen(t, m, "Not saved", "unknown", "e edit again")
+	wantScreen(t, m, "Not saved", "unknown", "Discard your text — your edits are lost")
+	if !selected(m, "Edit again") {
+		t.Fatal("editing again is not selected")
+	}
+	// Closing would lose the text, so esc keeps the choice open.
+	press(m, "esc")
+	wantScreen(t, m, "Not saved", "Choose Edit again, or Discard your text to drop it")
+	press(m, "q")
+	wantScreen(t, m, "Not saved")
+	press(m, "down", "enter")
+	rejectScreen(t, m, "Not saved")
 }
 
 func TestSavedRequestDetailsValidateChecks(t *testing.T) {
@@ -120,7 +130,7 @@ func TestSavedRequestDetailsValidateChecks(t *testing.T) {
 		t.Fatal("invalid checks saved")
 	}
 	editorScript(t, `cp "`+filepath.Join(dir, "valid.yaml")+`" "$1"`)
-	runEditor(t, m, send(m, "e"))
+	runEditor(t, m, send(m, "enter"))
 	saved, _ := project.GetCase(root, c.ID)
 	if saved.Name != "Checked" || len(saved.Validation) != 2 {
 		t.Fatalf("%+v\n%s", saved, screen(m))

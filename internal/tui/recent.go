@@ -101,14 +101,16 @@ func homePath(path string) string {
 	return path
 }
 
-// ago says how long ago t was, as a person would.
-// when is the time of a run as History shows it: minutes or hours ago on
-// the same day, then yesterday or the date with the time of day.
-func when(t, now time.Time) string {
+// runTime is when a run started as History shows it: minutes or hours ago
+// on the same day, then yesterday with the time of day, days ago within a
+// week, and the date after that.
+func runTime(t, now time.Time) string {
 	t = t.In(now.Location())
 	y1, m1, d1 := t.Date()
 	y2, m2, d2 := now.Date()
-	day := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, now.Location()) }
+	// Calendar days are counted in UTC so a daylight-saving change, which
+	// makes a local day 23 or 25 hours long, cannot shift the count.
+	day := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
 	switch days := int(day(y2, m2, d2).Sub(day(y1, m1, d1)).Hours() / 24); {
 	case days <= 0:
 		return ago(t, now)
@@ -122,6 +124,7 @@ func when(t, now time.Time) string {
 	return t.Format("2 Jan 2006")
 }
 
+// ago says how long ago t was, as a person would.
 func ago(t, now time.Time) string {
 	d := now.Sub(t)
 	switch {

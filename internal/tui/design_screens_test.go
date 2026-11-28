@@ -228,7 +228,9 @@ func TestDesignScreensMatchTheirFrames(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			view := designScreen(t, name)
 			if dir := os.Getenv("DESIGN_ANSI"); dir != "" {
-				os.WriteFile(filepath.Join(dir, name+".ansi"), []byte(view), 0o644)
+				if err := os.WriteFile(filepath.Join(dir, name+".ansi"), []byte(view), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			}
 			got := ansi.Strip(view) + "\n"
 			lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
@@ -242,8 +244,12 @@ func TestDesignScreensMatchTheirFrames(t *testing.T) {
 			}
 			path := filepath.Join("testdata", "design", name+".golden")
 			if os.Getenv("UPDATE_GOLDEN") == "1" {
-				os.MkdirAll(filepath.Dir(path), 0o755)
-				os.WriteFile(path, []byte(got), 0o644)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			}
 			want, err := os.ReadFile(path)
 			if err != nil {
