@@ -6,13 +6,13 @@
 
 **Blocked by:** 03 — Command menu, keys help and environment picker
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] V2 "Manage environments…" opens a single-column list with the in-use marker and classification; an empty base URL is a warning
-- [ ] V3 edit variables: add, rename, delete; V4 a duplicate key is an inline error
-- [ ] V9 new environment
-- [ ] V10 classifying as production is a Choice with the safe option selected and the effect named
-- [ ] V11 delete is a Choice that names what is affected, with Keep selected
-- [ ] The Environments place and its : menu stand-in are removed
-- [ ] At 80×24 matches N6
-- [ ] Tests create, edit, classify and delete an environment by keys
+- [x] V2 "Manage environments…" opens a single-column list with the in-use marker and classification; an empty base URL is a warning
+- [x] V3 edit variables: add, rename, delete; V4 a duplicate key is an inline error
+- [x] V9 new environment
+- [x] V10 classifying as production is a Choice with the safe option selected and the effect named
+- [x] V11 delete is a Choice that names what is affected, with Keep selected
+- [x] The Environments place and its : menu stand-in are removed
+- [x] At 80×24 matches N6
+- [x] Tests create, edit, classify and delete an environment by keys
