@@ -535,8 +535,8 @@ func (f *importFlow) save(m *Model, spec project.Specification, candidate *proje
 	return cmd
 }
 
-// singleColumn is where single-column screens place their content at full
-// width (Shell: column 30, no border).
+// singleColumn is where single-column screens place their content at the
+// reference width (Shell: column 30, no border). Wider terminals centre it.
 const singleColumn = 30
 
 func (f *importFlow) view(m *Model, width, height int) []string {
@@ -546,9 +546,10 @@ func (f *importFlow) view(m *Model, width, height int) []string {
 	}
 	mainHeight := height - len(header) - 1
 	const columnWidth = 62
-	// Single-column screens start at column 30, five rows under the header
-	// at full width, and at column 2 below it.
-	x, top := singleColumn, max(0, mainHeight/4)
+	// Single-column screens start at column 30 at the reference width,
+	// centred on anything wider, five rows under the header, and at column
+	// 2 below the split width.
+	x, top := max(singleColumn, (width-columnWidth)/2), max(0, mainHeight/4)
 	if len(header) > 0 {
 		top = 5
 	}
