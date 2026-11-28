@@ -608,13 +608,19 @@ func (m *Model) endpointSource() source {
 // endpoint shows its own method instead.
 func (m *Model) caseRow(c project.CaseResource, loose bool, width int, selected bool) string {
 	tag, tagStyle := m.lastResult(c.ID)
+	gutter := plain("  ")
 	if d := m.drafts["case:"+c.ID]; d != nil && d.dirty() {
-		tag, tagStyle = "● unsaved", warnStyle
+		// S13: edits not yet written are marked in the gutter and the tag.
+		tag, tagStyle, gutter = "unsaved", warnStyle, sp("● ", warnStyle)
 	}
-	lead := []span{plain(strings.Repeat(" ", 10))}
+	lead := []span{gutter, plain(strings.Repeat(" ", 8))}
 	if loose {
+		// Its method fills the gutter, so the marker joins the tag.
 		verb, _ := m.caseRoute(c.Request)
 		lead = []span{sp(pad(verb, 7), methodStyle(verb)), plain(" ")}
+		if tag == "unsaved" {
+			tag = "● unsaved"
+		}
 	}
 	used := 0
 	for _, s := range lead {

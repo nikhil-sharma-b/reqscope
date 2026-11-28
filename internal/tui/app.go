@@ -425,6 +425,10 @@ func (m *Model) back() tea.Cmd {
 	case m.rightFocused():
 		m.focusPane(false)
 	case m.screen == requestScreen:
+		if d := m.req; d != nil && d.dirty() {
+			m.askLeave(d, func(m *Model) tea.Cmd { m.screen = browseScreen; return nil })
+			return nil
+		}
 		m.screen = browseScreen
 	case m.lists[m.tab].query() != "":
 		m.clearFind()
@@ -484,7 +488,7 @@ func (m *Model) do(id action) tea.Cmd {
 	case actHelp:
 		m.modal = m.helpModal()
 	case actPalette:
-		m.modal = m.commandMenu()
+		m.modal = m.actionsMenu()
 	case actEnvironment:
 		m.modal = m.envPicker("")
 	case actTab1, actTab3, actTab4, actTab5:
@@ -588,31 +592,6 @@ func (m *Model) switchTab(t tabID) {
 	if t == historyTab {
 		m.loadHistory()
 	}
-}
-
-func (m *Model) quit() tea.Cmd {
-	var dirty []string
-	for _, d := range m.drafts {
-		if d.dirty() {
-			dirty = append(dirty, d.title()+quiet.Render(" · edited"))
-		}
-	}
-	if len(dirty) == 0 {
-		return tea.Quit
-	}
-	sort.Strings(dirty)
-	lines := []string{infoStyle.Render("Not saved yet:")}
-	for _, name := range dirty {
-		lines = append(lines, "  "+name)
-	}
-	lines = append(lines, quiet.Render("Runs and saved requests on disk are kept."))
-	n := len(dirty)
-	m.modal = (&choiceModal{title: "Quit Reqscope?", quit: true, lines: lines, options: []choiceOption{
-		{label: "Keep working"},
-		{label: "Quit without saving", consequence: fmt.Sprintf("loses %d unsaved item%s", n, plural(n, "", "s")), destructive: true,
-			run: func(*Model) tea.Cmd { return tea.Quit }},
-	}}).open()
-	return nil
 }
 
 // tooSmall is true below the smallest size the screens are drawn for.

@@ -102,8 +102,10 @@ func actionTable() []actionDef {
 
 		{actRunCase, "run", "Send the saved request as saved", []string{"s"}, []scope{scopeSaved}, 2},
 		{actEditCase, "details", "Edit the name, checks and comparison rules", []string{"E"}, []scope{scopeSaved}, 0},
-		{actDuplicateCase, "copy", "Duplicate the saved request", []string{"c"}, []scope{scopeSaved}, 0},
-		{actDeleteCase, "delete", "Delete the saved request", []string{"d"}, []scope{scopeSaved}, 0},
+		// Duplicate and delete have no key: they are in the saved request's
+		// : menu, and delete asks first.
+		{actDuplicateCase, "copy", "Duplicate the saved request", nil, []scope{scopeSaved}, 0},
+		{actDeleteCase, "delete", "Delete the saved request…", nil, []scope{scopeSaved}, 0},
 
 		{actRunScenario, "run", "Run the scenario", []string{"r"}, []scope{scopeScenarios}, 2},
 		{actNewScenario, "new", "Create a scenario", []string{"n"}, []scope{scopeScenarios}, 4},

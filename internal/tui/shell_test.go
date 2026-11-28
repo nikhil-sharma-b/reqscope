@@ -301,15 +301,16 @@ func TestQuitAsksOnlyWithUnsavedEdits(t *testing.T) {
 		t.Fatal("q quit over unsaved edits")
 	}
 	s := plainScreen(m)
-	mustContain(t, s, "Quit Reqscope?", "Not saved yet", "Items", "› Keep working", "Quit without saving — loses 1 unsaved item")
+	mustContain(t, s, "Quit Reqscope?", "Unsaved edits:", "Items", "the method", "› Keep working", "Save all and quit", "Discard edits and quit — 1 edit is lost")
 	_, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if isQuit(cmd) || m.modal != nil {
 		t.Fatal("Keep working did not keep working")
 	}
 	m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
 	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	if _, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); !isQuit(cmd) {
-		t.Fatal("Quit without saving did not quit")
+		t.Fatal("Discard edits and quit did not quit")
 	}
 }
 

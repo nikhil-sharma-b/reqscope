@@ -26,35 +26,11 @@ func (m *Model) caseAction(id action) (bool, tea.Cmd) {
 	}
 	switch id {
 	case actRunCase:
-		m.openCase(c)
-		return true, m.send()
+		return true, m.runCase(c)
 	case actDuplicateCase:
-		copy, err := project.DuplicateCase(m.root, c.ID, c.Name+" copy", false)
-		if err != nil {
-			m.fail(err)
-			return true, nil
-		}
-		m.sync()
-		m.selectCase(copy.ID)
-		m.ok("Duplicated as “" + copy.Name + "”")
+		m.duplicateCase(c)
 	case actDeleteCase:
-		m.modal = &confirmModal{title: "Delete “" + c.Name + "”?", yes: "delete", danger: true,
-			lines: []string{"The saved request is removed from the project.", quiet.Render("Scenarios that use it block the delete.")},
-			onYes: func(m *Model) tea.Cmd {
-				if _, err := project.DeleteCase(m.root, c.ID, c.Revision, false); err != nil {
-					m.fail(err)
-					return nil
-				}
-				if d := m.drafts["case:"+c.ID]; d != nil {
-					delete(m.drafts, d.key)
-					if m.req == d {
-						m.req = nil
-					}
-				}
-				m.sync()
-				m.ok("Deleted “" + c.Name + "”")
-				return nil
-			}}
+		m.confirmDeleteCase(c)
 	case actEditCase:
 		return true, m.editCaseDetails(c)
 	}
@@ -85,13 +61,18 @@ func (m *Model) editCaseDetails(c project.CaseResource) tea.Cmd {
 		if err := project.ValidateCase(next); err != nil {
 			return nil, err
 		}
+		if cases, err := project.Cases(m.root); err != nil {
+			return nil, err
+		} else if nameTaken(cases, next.Name, next.Request, next.ID) {
+			return nil, project.Fail("invalid_input", "the name %s is already used for %s; names are unique per endpoint", next.Name, m.routeName(next.Request))
+		}
 		if d == nil {
 			d = newDraft("case:"+c.ID, c.Request)
 			m.loadCase(d, c)
 			m.drafts[d.key] = d
 		}
 		d.request = next.Request
-		return m.saveCase(d, next, false), nil
+		return m.saveCase(d, next, false, nil), nil
 	})
 }
 

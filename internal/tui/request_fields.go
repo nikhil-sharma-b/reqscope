@@ -533,6 +533,9 @@ func (m *Model) requestLine(d *draft, width int) []string {
 	method, _ := m.caseRoute(d.request)
 	dest, ok := m.destination(d)
 	state := d.state()
+	if d.naming != nil {
+		state = m.namingSlot(d)
+	}
 	if e, found := m.envByID(m.data.activeEnv); found && e.Classification == "production" {
 		state = badStyle.Render("▲ production") + quiet.Render(" · ") + state
 	}
@@ -570,7 +573,12 @@ func (m *Model) requestLine(d *draft, width int) []string {
 		lines[len(lines)-1] = right(last, state)
 		return append(lines, source)
 	}
-	return append(lines, right(source, state))
+	if ansi.StringWidth(source)+ansi.StringWidth(state)+3 <= width {
+		return append(lines, right(source, state))
+	}
+	// A state too long to share a row, such as a name being typed, gets
+	// its own.
+	return append(lines, source, indent+clip(state, max(1, width-len(indent)-1)))
 }
 
 // schemaName is the named schema an input's schema is a copy of, or its
@@ -883,6 +891,8 @@ func (m *Model) requestHints() []string {
 	switch {
 	case m.editorWait != nil:
 		return []string{h(back, "stop waiting", hintPrimary)}
+	case d.naming != nil:
+		return []string{h("enter", "save", hintPrimary), h(back, "cancel", hintPlain)}
 	case d.editing != nil:
 		return []string{h(m.keyName(actEdit), "keep value", hintPrimary), h(back, "discard edit", hintPlain)}
 	case d.finding:
@@ -906,6 +916,9 @@ func (m *Model) requestHints() []string {
 // requestStanding is the hint bar message the request screen keeps while
 // nothing newer is said: how many required fields are still empty.
 func (m *Model) requestStanding() string {
+	if m.screen == requestScreen && m.req != nil && m.req.naming != nil {
+		return infoStyle.Render("ℹ Name this request")
+	}
 	if m.screen != requestScreen || m.req == nil || m.req.editing != nil || m.req.exchange != nil || m.req.sending {
 		return ""
 	}

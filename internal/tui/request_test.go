@@ -193,11 +193,11 @@ func TestFormBuildsTheRequestAndSavesIt(t *testing.T) {
 	press(m, "m", "m")
 	wantScreen(t, m, "PUT")
 	press(m, "ctrl+s")
-	wantScreen(t, m, "Save request")
+	wantScreen(t, m, "name:", "Name this request")
 	press(m, "ctrl+u")
 	typeText(m, "Items")
 	press(m, "enter")
-	wantScreen(t, m, "Saved “Items”")
+	wantScreen(t, m, "✓ Saved", "saved · Items")
 	cases, _ := project.Cases(root)
 	if len(cases) != 1 {
 		t.Fatalf("%d saved requests", len(cases))
@@ -216,9 +216,9 @@ func TestSavedRequestEditsAreProtectedUntilSaved(t *testing.T) {
 	typeText(m, "/edited")
 	press(m, "enter")
 	wantScreen(t, m, "edited · Items")
-	// Drafts outlive leaving the screen.
-	press(m, "esc")
-	wantScreen(t, m, "edited")
+	// Drafts outlive switching place.
+	press(m, "1")
+	wantScreen(t, m, "unsaved")
 	press(m, "q")
 	wantScreen(t, m, "Quit Reqscope?", "Items", "Keep working")
 	press(m, "esc", "enter")
@@ -228,7 +228,9 @@ func TestSavedRequestEditsAreProtectedUntilSaved(t *testing.T) {
 	if current.Request.URL != "/edited" || current.Request.Variables["name"] != "kept" {
 		t.Fatalf("%+v", current.Request)
 	}
-	press(m, "esc", "c")
+	press(m, "esc", ":")
+	moveTo(t, m, "Duplicate")
+	press(m, "enter")
 	if cases, _ := project.Cases(root); len(cases) != 2 {
 		t.Fatalf("duplicate made %d", len(cases))
 	}
@@ -241,6 +243,7 @@ func TestSavedRequestEditsAreProtectedUntilSaved(t *testing.T) {
 	if cmd := send(m, "y"); cmd != nil {
 		t.Fatal("a letter answered the quit question")
 	}
+	send(m, "down")
 	send(m, "down")
 	if cmd := send(m, "enter"); cmd == nil {
 		t.Fatal("confirmed quit did not exit")
@@ -270,7 +273,8 @@ func TestSavedRequestRunsLikeTheCLIAndReportsChecks(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("calls=%d", calls)
 	}
-	wantScreen(t, m, "case input", "status-equals failed", "1 check failed", "Sent as saved")
+	// The run stays on Endpoints; its result lands on the row and in the hint bar.
+	wantScreen(t, m, "Runner", "✕ 1 check", "✕ Runner: status = 201 failed")
 }
 
 func TestOpeningAnotherEndpointKeepsEachDraft(t *testing.T) {

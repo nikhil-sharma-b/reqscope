@@ -137,6 +137,8 @@ func (m *Model) responseLines(d *draft, width, height int) ([]string, scrollInfo
 	case d.cancelled > 0:
 		return append(lines, fmt.Sprintf("Cancelled after %.1f s. No response was received.", d.cancelled.Seconds()), "",
 			quiet.Render("The server may still have handled it."), "Press "+m.keyName(actSend)+" to send again."), scrollInfo{}
+	case d.naming != nil:
+		return append(lines, m.namingNote(d)...), scrollInfo{}
 	case m.gateNote(d) != "":
 		return append(lines, warnStyle.Render(clip(m.gateNote(d), width))), scrollInfo{}
 	case d.exchange == nil && m.busy != nil:

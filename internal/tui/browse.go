@@ -460,28 +460,32 @@ func caseChecks(validation map[string]any) [][2]string {
 	items, _ := validation["assertions"].([]any)
 	for _, item := range items {
 		a, _ := item.(map[string]any)
-		kind, _ := a["kind"].(string)
-		name, _ := a["name"].(string)
-		pointer, _ := a["pointer"].(string)
-		value := exampleText(a["value"])
-		switch kind {
-		case "status-equals":
-			out = append(out, [2]string{"status", "= " + value})
-		case "status-range":
-			out = append(out, [2]string{"status", exampleText(a["min"]) + "–" + exampleText(a["max"])})
-		case "header-present":
-			out = append(out, [2]string{name, "present"})
-		case "header-equals":
-			out = append(out, [2]string{name, "= " + value})
-		case "json-present":
-			out = append(out, [2]string{pointer, "present"})
-		case "json-equals":
-			out = append(out, [2]string{pointer, "= " + value})
-		default:
-			out = append(out, [2]string{kind, value})
-		}
+		out = append(out, assertionCheck(a))
 	}
 	return out
+}
+
+// assertionCheck is one check as its subject and what it expects.
+func assertionCheck(a map[string]any) [2]string {
+	kind, _ := a["kind"].(string)
+	name, _ := a["name"].(string)
+	pointer, _ := a["pointer"].(string)
+	value := exampleText(a["value"])
+	switch kind {
+	case "status-equals":
+		return [2]string{"status", "= " + value}
+	case "status-range":
+		return [2]string{"status", exampleText(a["min"]) + "–" + exampleText(a["max"])}
+	case "header-present":
+		return [2]string{name, "present"}
+	case "header-equals":
+		return [2]string{name, "= " + value}
+	case "json-present":
+		return [2]string{pointer, "present"}
+	case "json-equals":
+		return [2]string{pointer, "= " + value}
+	}
+	return [2]string{kind, value}
 }
 
 func fieldLines(title string, fields []project.RequestField, sep string, width int) []string {

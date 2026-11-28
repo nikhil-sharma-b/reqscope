@@ -16,7 +16,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/google/uuid"
 	"github.com/nikhil-sharma-b/reqscope/internal/project"
 )
 
@@ -63,6 +62,13 @@ type draft struct {
 	sending   bool
 	sendStart time.Time
 	cancelled time.Duration
+	// naming is the name typed in the request line's state slot before
+	// the request is saved; nameErr is why that name cannot be used.
+	naming  *textInput
+	nameErr string
+	// nameClash is set when another saved request under the endpoint
+	// already has the name.
+	nameClash bool
 }
 
 func encodeDraft(d project.RequestDraft) string {
@@ -320,6 +326,10 @@ func (m *Model) inputKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if d == nil {
 		return false, nil
 	}
+	if d.naming != nil {
+		m.namingKey(d, msg)
+		return true, nil
+	}
 	if d.editing != nil {
 		switch key {
 		case "enter":
@@ -364,6 +374,9 @@ func (m *Model) activeInput() *textInput {
 		return nil
 	}
 	if d := m.req; d != nil {
+		if d.naming != nil {
+			return d.naming
+		}
 		if d.editing != nil {
 			return d.editing
 		}
@@ -910,10 +923,14 @@ func (m *Model) finishSend(msg exchangeMsg) tea.Cmd {
 	}
 	text, kind := responseFlash(ex, d != nil && d.view.cut)
 	switch {
+	case failed > 0 && d != nil && d.key == runKey(ex.CaseID) && d.caseRes != nil:
+		m.fail(errors.New(d.caseRes.Name + ": " + failedCheckText(d.caseRes.Validation, ex.Checks)))
 	case failed > 0:
 		m.fail(fmt.Errorf("%s, %d check%s failed", text, failed, plural(failed, "", "s")))
 	case msg.err != nil && kind != flashErr:
 		m.fail(fmt.Errorf("%s: %w", text, msg.err))
+	case d != nil && d.key == runKey(ex.CaseID) && d.caseRes != nil:
+		m.setFlash(d.caseRes.Name+": "+text, kind)
 	default:
 		m.setFlash(text, kind)
 	}
@@ -924,45 +941,15 @@ func (m *Model) finishSend(msg exchangeMsg) tea.Cmd {
 // scenarios says so before it changes under them.
 func (m *Model) save(d *draft, asNew bool) tea.Cmd {
 	if d.caseRes == nil || asNew {
-		name := d.label
-		if d.caseRes != nil {
-			name = d.caseRes.Name + " copy"
-		}
-		if e, ok := m.data.endpoints[d.request.EndpointID]; ok {
-			if summary, _ := e.Operation["summary"].(string); summary != "" && d.caseRes == nil {
-				name = summary
-			}
-		}
-		m.modal = &promptModal{title: "Save request", label: "save", input: newInput(name, "Name"),
-			note: []string{"Saved requests are kept in the project and can be run from scenarios and the CLI."},
-			submit: func(m *Model, name string) (tea.Cmd, error) {
-				name = strings.TrimSpace(name)
-				if name == "" {
-					return nil, project.Fail("invalid_input", "give it a name")
-				}
-				c := project.Case{ID: uuid.NewString(), Name: name, Request: project.CloneDraft(d.request)}
-				if d.caseRes != nil {
-					c.Validation, c.ComparisonIgnore = d.caseRes.Validation, d.caseRes.ComparisonIgnore
-				}
-				saved, err := project.SaveCase(m.root, c, "", false)
-				if err != nil {
-					return nil, err
-				}
-				m.sync()
-				nd := newDraft("case:"+saved.ID, saved.Request)
-				m.loadCase(nd, saved)
-				nd.exchange, nd.view, nd.sendErr = d.exchange, d.view, d.sendErr
-				m.drafts[nd.key] = nd
-				m.show(nd)
-				m.ok("Saved “" + name + "”")
-				return nil, nil
-			}}
+		m.startNaming(d)
 		return nil
 	}
-	return m.saveCase(d, d.caseRes.Case, false)
+	return m.saveCase(d, d.caseRes.Case, false, nil)
 }
 
-func (m *Model) saveCase(d *draft, c project.Case, confirmed bool) tea.Cmd {
+// saveCase writes a saved request's edits, then runs then, if given, once
+// they are on disk.
+func (m *Model) saveCase(d *draft, c project.Case, confirmed bool, then func(m *Model) tea.Cmd) tea.Cmd {
 	c.Request = project.CloneDraft(d.request)
 	if !confirmed {
 		refs, err := project.CaseReferences(m.root, c.ID)
@@ -976,7 +963,7 @@ func (m *Model) saveCase(d *draft, c project.Case, confirmed bool) tea.Cmd {
 				lines = append(lines, "  "+name)
 			}
 			m.modal = &confirmModal{title: "Change a shared request?", lines: lines, yes: "save",
-				onYes: func(m *Model) tea.Cmd { return m.saveCase(d, c, true) }}
+				onYes: func(m *Model) tea.Cmd { return m.saveCase(d, c, true, then) }}
 			return nil
 		}
 	}
@@ -996,6 +983,9 @@ func (m *Model) saveCase(d *draft, c project.Case, confirmed bool) tea.Cmd {
 	m.loadCase(d, saved)
 	m.sync()
 	m.ok("Saved “" + saved.Name + "”")
+	if then != nil {
+		return then(m)
+	}
 	return nil
 }
 
@@ -1004,7 +994,7 @@ func (m *Model) reconcile(d *draft) {
 	current, err := project.GetCase(m.root, d.caseRes.ID)
 	if err != nil {
 		m.modal = &confirmModal{title: "Deleted on disk", lines: []string{"“" + d.title() + "” was deleted outside Reqscope.", "Save it again with your edits?"}, yes: "save again",
-			onYes: func(m *Model) tea.Cmd { d.deleted = true; return m.saveCase(d, d.caseRes.Case, true) }}
+			onYes: func(m *Model) tea.Cmd { d.deleted = true; return m.saveCase(d, d.caseRes.Case, true, nil) }}
 		return
 	}
 	theirs, ours := m.summarise(current.Request), m.summarise(d.request)
@@ -1016,7 +1006,7 @@ func (m *Model) reconcile(d *draft) {
 		extra: []extraKey{
 			{"o", "keep mine", func(m *Model) tea.Cmd {
 				d.caseRes.Revision, d.deleted = current.Revision, false
-				return m.saveCase(d, current.Case, true)
+				return m.saveCase(d, current.Case, true, nil)
 			}},
 			{"t", "take theirs", func(m *Model) tea.Cmd {
 				m.loadCase(d, current)

@@ -45,6 +45,9 @@ type choiceModal struct {
 	enterLabel, escLabel string
 	// cancel runs when esc backs out, after the overlay closes.
 	cancel func(m *Model) tea.Cmd
+	// other takes a typed key the list has no use for, as an actions
+	// menu sends it to the command search.
+	other func(m *Model, msg tea.KeyPressMsg) tea.Cmd
 }
 
 // open selects the first safe option and returns the list ready to show.
@@ -79,6 +82,10 @@ func (c *choiceModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 		m.modal = c.back
 		if run := c.options[c.cursor].run; run != nil {
 			return run(m)
+		}
+	default:
+		if c.other != nil && msg.Text != "" {
+			return c.other(m, msg)
 		}
 	}
 	return nil
