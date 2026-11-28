@@ -24,6 +24,9 @@ type choiceOption struct {
 	// gap sets the option apart from those above it with a blank line.
 	gap         bool
 	destructive bool
+	// disabled lists an option that cannot be picked now, in faint, with
+	// its description saying why; ↑↓ pass over it.
+	disabled bool
 	// run is what picking the option does; nil just closes the list.
 	run func(m *Model) tea.Cmd
 }
@@ -60,7 +63,7 @@ type choiceModal struct {
 func (c *choiceModal) open() *choiceModal {
 	c.cursor = 0
 	for i, o := range c.options {
-		if !o.destructive {
+		if !o.destructive && !o.disabled {
 			c.cursor = i
 			break
 		}
@@ -76,7 +79,16 @@ func (c *choiceModal) scrollNote() string  { return c.pos }
 
 // update moves with ↑↓ or j k and picks with enter; esc picks nothing.
 func (c *choiceModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-	if moveChoice(&c.cursor, len(c.options), msg.String()) {
+	if from := c.cursor; moveChoice(&c.cursor, len(c.options), msg.String()) {
+		// Keep moving past options that cannot be picked; stay put when
+		// none further on can be.
+		step := c.cursor - from
+		for step != 0 && c.cursor >= 0 && c.cursor < len(c.options) && c.options[c.cursor].disabled {
+			c.cursor += step
+		}
+		if c.cursor < 0 || c.cursor >= len(c.options) || c.options[c.cursor].disabled {
+			c.cursor = from
+		}
 		return nil
 	}
 	switch msg.String() {
@@ -90,6 +102,9 @@ func (c *choiceModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 			return c.cancel(m)
 		}
 	case "enter":
+		if c.options[c.cursor].disabled {
+			return nil
+		}
 		m.modal = c.back
 		if run := c.options[c.cursor].run; run != nil {
 			return run(m)
@@ -179,6 +194,9 @@ func (o choiceOption) inset(selected bool, width int, bleed bool) []string {
 	style := lipglossPlain
 	if o.danger {
 		style = badStyle
+	}
+	if o.disabled {
+		style = faint
 	}
 	if selected {
 		style = style.Bold(true)

@@ -1,8 +1,10 @@
 package project
 
 import (
+	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // EndpointQuery selects operations without changing their source-based identities.
@@ -35,11 +37,11 @@ func SearchEndpoints(specs []Specification, q EndpointQuery) []EndpointMatch {
 			if q.Method != "" && !strings.EqualFold(q.Method, e.Method) {
 				continue
 			}
+			// Operations carry a handful of tags, so a linear check for
+			// repeats beats building a set per endpoint on every search.
 			tags := []string{}
-			seen := map[string]bool{}
 			add := func(tag string) {
-				if !seen[tag] {
-					seen[tag] = true
+				if !slices.Contains(tags, tag) {
 					tags = append(tags, tag)
 				}
 			}
@@ -130,19 +132,25 @@ func matchRank(value, query string) int {
 	if strings.Contains(value, query) {
 		return 0
 	}
-	needle := []rune(query)
-	pos, start, end := 0, -1, 0
-	for i, r := range []rune(value) {
-		if pos < len(needle) && r == needle[pos] {
-			if start < 0 {
-				start = i
+	// Fuzzy subsequence: walk the value once, advancing through the query
+	// rune by rune, counting positions in runes without building slices.
+	rest, matched, i := query, 0, 0
+	start, end := -1, 0
+	for _, r := range value {
+		if rest != "" {
+			if q, size := utf8.DecodeRuneInString(rest); r == q {
+				if start < 0 {
+					start = i
+				}
+				end = i
+				matched++
+				rest = rest[size:]
 			}
-			end = i
-			pos++
 		}
+		i++
 	}
-	if pos != len(needle) {
+	if rest != "" {
 		return -1
 	}
-	return min(9999, end-start-len(needle)+2)
+	return min(9999, end-start-matched+2)
 }

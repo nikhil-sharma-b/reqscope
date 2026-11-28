@@ -70,7 +70,6 @@ func (m *Model) requestMenu(d *draft) modal {
 	method, _ := m.caseRoute(d.request)
 	_, linked := m.data.endpoints[d.request.EndpointID]
 	c := &choiceModal{title: method + " " + m.filledPath(d), other: searchCommands}
-	copyURL := choiceOption{label: "Copy URL", meta: displayKey(m.keys.key(actCopyURL)), run: func(m *Model) tea.Cmd { return m.do(actCopyURL) }}
 	if d.caseRes == nil {
 		subtitle, where := "Unsaved new request", "  adds it to the project"
 		reset := choiceOption{label: "Clear the request", consequence: "clears your edits", destructive: true,
@@ -81,7 +80,7 @@ func (m *Model) requestMenu(d *draft) modal {
 		c.lines = []string{quiet.Render(subtitle)}
 		c.options = []choiceOption{
 			{label: "Save request…", tag: where, run: func(m *Model) tea.Cmd { m.startNaming(d); return nil }},
-			copyURL, reset,
+			reset,
 		}
 	} else {
 		subtitle := "Saved request · " + caseFile(d.caseRes.ID)
@@ -95,7 +94,6 @@ func (m *Model) requestMenu(d *draft) modal {
 		}
 		c.options = append(c.options,
 			choiceOption{label: "Save as a new request…", run: func(m *Model) tea.Cmd { m.startNaming(d); return nil }},
-			copyURL,
 			choiceOption{label: "Edit checks…", run: func(m *Model) tea.Cmd { m.showChecks(d); return nil }},
 			choiceOption{label: "Comparison rules…", run: func(m *Model) tea.Cmd { m.showRules(d); return nil }})
 		if d.dirty() {

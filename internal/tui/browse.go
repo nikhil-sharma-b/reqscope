@@ -359,10 +359,6 @@ func toYAML(v any) []byte {
 	return []byte(b.String())
 }
 
-// maxSampleLines keeps a large sample from pushing the rest of the details
-// off screen.
-const maxSampleLines = 30
-
 // requestSampleKey holds the request body among an endpoint's samples; status
 // codes key the response bodies.
 const requestSampleKey = "request"
@@ -394,9 +390,6 @@ func (m *Model) sampleLines(v any) []string {
 	default:
 		b, _ := json.MarshalIndent(v, "", "  ")
 		lines = strings.Split(m.credentials.Sanitize(string(b)), "\n")
-	}
-	if len(lines) > maxSampleLines {
-		lines = append(lines[:maxSampleLines], "…")
 	}
 	return lines
 }
@@ -651,18 +644,6 @@ func (m *Model) endpointAction(id action) (bool, tea.Cmd) {
 			m.endpointList, m.schemas = m.lists[endpointsPlace], true
 			m.lists[endpointsPlace] = listState{}
 		}
-	case actCopyURL, actCopyPath:
-		e, ok := m.selectedEndpoint()
-		if !ok || m.schemas {
-			return true, nil
-		}
-		if id == actCopyPath && m.data.activeEnv == "" {
-			// Without an environment there is no base path; copy the path as listed.
-			m.ok("Copied the endpoint path")
-			return true, tea.SetClipboard(e.Path)
-		}
-		d, _ := project.EndpointDraft(e.Endpoint)
-		return true, m.copyDestination(d, id == actCopyPath, "endpoint")
 	case actRefreshSource:
 		return true, m.refreshSource()
 	case actEditContract:

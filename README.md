@@ -170,6 +170,7 @@ a resize.
 | `1`–`3` | Endpoints, History, Scenarios |
 | `e` | Choose the environment requests go to, or **Manage environments…** |
 | `s` | Send the request, or run the selected saved request or scenario |
+| `y` | Copy what has focus: a URL, path, curl command, JSON, body or headers |
 | `?` | Keys for the current screen, then the global ones |
 | `:` or `Ctrl+p` | The selection's actions, or a search of every command, including ones without a key |
 | `q` | Quit; with unsaved edits it lists what would be lost, with Keep working selected |
@@ -177,7 +178,7 @@ a resize.
 
 | Place | Keys |
 | --- | --- |
-| Endpoints | `Enter` open a request, `/` find (type a verb such as `delete` to find by method), `i` import, `n` blank request, `R` refresh the API, `u`/`p` copy the URL or path. Saved requests are listed under their endpoint: `Enter` opens one, `s` runs it as saved, `E` edits its name, checks and comparison rules, and `:` has Duplicate and Delete… |
+| Endpoints | `Enter` open a request, `/` find (type a verb such as `delete` to find by method), `i` import, `n` blank request, `R` refresh the API, `y` copy its URL, path or curl. Saved requests are listed under their endpoint: `Enter` opens one, `s` runs it as saved, `E` edits its name, checks and comparison rules, and `:` has Duplicate and Delete… |
 | History | `Enter` open the run, `space` mark it (with two marked, `Enter` compares them), `p` pin or unpin, `/` find by endpoint, status or environment, `:` Reopen as request, Pin or Unpin, and Delete… |
 | Scenarios | `Enter` edit the steps, `s` run, `n` new, `:` Check, Duplicate and Delete…; approving protected logins is in the command search. In the editor, `alt ↑↓` reorders steps |
 
@@ -204,13 +205,20 @@ with query values left out and unfilled parameters highlighted.
 | `t` / `f` / `m` | Change the body type / attach a file / change the method of a blank request |
 | `E` | Edit the whole request as JSON for timeouts, redirects and limits |
 | `Ctrl+s` | Save as a saved request, or save changes to one; `:` also has Save request… |
-| `/`, `y`, `Enter` or `H` | In the response: find, copy the body, show headers |
-| `u`, `p` | In the request or endpoint list: copy the resolved URL, copy its path. Empty path inputs stay as `{name}`. The URL needs an active environment; without one, `p` on an endpoint copies the path as listed |
+| `/`, `Enter` or `H` | In the response: find, show headers |
+| `y` | Copy: in the request, its URL, path, curl or JSON; in the response, its body, headers or status line |
 
 The response pane shows the status badge, time and size, the body, then the
 Contract section: `✓` when every check passes, or `✕` with each mismatch's
 field, expected and actual value. A body that fits has the contract right
 under it; a longer one scrolls above it.
+
+`y` opens the Copy dialog over whatever has focus: an endpoint or saved request
+(URL, path, curl, and JSON for a saved request), the request, its response
+(body, headers, status line) or a History run (response body, request URL,
+curl). Each option previews what it copies; one that cannot copy yet says why,
+such as choosing an environment to resolve the URL. curl and JSON keep secrets
+as `{{secret:name}}` references. Empty path inputs stay as `{name}`.
 
 Drafts are kept per endpoint and per saved request for the session, so moving
 between them never loses typing. Saved requests with unsaved edits are marked
@@ -404,7 +412,7 @@ edits and destination changes invalidate production confirmation.
 
 Responses show status, duration, checks, headers and body. In the response,
 `/` filters body lines, the usual motions scroll, and `y` copies the retained
-body through the terminal clipboard. Binary bodies show metadata and cannot be searched or
+body, headers or status line through the terminal clipboard. Binary bodies show metadata and cannot be searched or
 copied as text. Truncated bodies are labelled incomplete for full-body
 validation. Clipboard support depends on the terminal's OSC52 support.
 

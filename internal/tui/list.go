@@ -426,8 +426,9 @@ func (m *Model) endpoints() *endpointCache {
 		s := m.data.specs[i]
 		tagged := hasTags(s)
 		found := project.SearchEndpoints([]project.Specification{s}, project.EndpointQuery{Query: text, Method: method, GroupByTag: tagged})
-		// A find also matches saved requests by name, listing their endpoint.
-		if text != "" {
+		// A find also matches saved requests by name, listing their endpoint;
+		// with none saved there is nothing more to look through.
+		if text != "" && len(byEndpoint) > 0 {
 			listed := map[string]bool{}
 			for _, f := range found {
 				listed[f.ID] = true
@@ -489,7 +490,7 @@ func (m *Model) endpoints() *endpointCache {
 				}
 			}
 			c.matches = append(c.matches, f)
-			c.pathWidth = max(c.pathWidth, ansi.StringWidth(f.Path))
+			c.pathWidth = max(c.pathWidth, cellWidth(f.Path))
 			if !seen[f.ID] {
 				seen[f.ID] = true
 				c.count++
@@ -702,6 +703,18 @@ func (m *Model) caseRow(c project.CaseResource, loose bool, width int, selected 
 	name := clip(c.Name, max(1, room))
 	fill := max(2, width-used-ansi.StringWidth(name)-ansi.StringWidth(tag))
 	return row(append(lead, plain(name), plain(strings.Repeat(" ", fill)), sp(tag, tagStyle)), width, selected)
+}
+
+// cellWidth is how many terminal cells s takes, without the grapheme walk
+// for plain ASCII, which paths almost always are: a find measures every
+// match on each keystroke.
+func cellWidth(s string) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 || s[i] < 0x20 {
+			return ansi.StringWidth(s)
+		}
+	}
+	return len(s)
 }
 
 // methodRank orders the methods of one path as people list them.

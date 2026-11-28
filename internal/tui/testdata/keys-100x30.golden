@@ -7,9 +7,7 @@
 │   POST   │   i            Import an OpenAPI file or Swagger URL                       │          │
 │   PUT    │   n            Start a blank request                                       │          │
 │          │   R            Refresh the API source and review the changes               │          │
-│          │   u            Copy the full URL for the active environment; empty path    │          │
-│          │                inputs stay as {name}                                       │          │
-│          │   p            Copy the path; empty path inputs stay as {name}             │          │
+│          │   y            Copy the URL, path, curl, body or headers…                  │          │
 │          │                                                                            │          │
 │          │ Everywhere                                                                 │          │
 │          │   q            Quit                                                        │          │
@@ -24,7 +22,9 @@
 │          │   g  home      Jump to the top                                             │          │
 │          │   G  end       Jump to the bottom                                          │          │
 │          │   ctrl+d  pgd… Page down                                                   │          │
-│          ├───────────────────────────────────────────────────────────── ↓ 1–24 of 29 ─┤          │
+│          │   ctrl+u  pgup Page up                                                     │          │
+│          │   esc          Go back, close or cancel; never quits                       │          │
+│          ├───────────────────────────────────────────────────────────── ↓ 1–24 of 27 ─┤          │
 │          │ j/k scroll    esc close                                                    │          │
 ╰──────────╰────────────────────────────────────────────────────────────────────────────╯──────────╯
  enter open request    / find    e environment    ? all keys                                        
