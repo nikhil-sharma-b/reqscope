@@ -213,6 +213,8 @@ func (m *Model) contractNavigate(id action) {
 	if p == nil {
 		return
 	}
+	// Keys can arrive before the page is first drawn.
+	m.pageRows(p, max(1, m.width-5))
 	page := max(1, m.height-8)
 	switch id {
 	case actUp:
@@ -353,23 +355,15 @@ func (b *contractBuilder) isOpen(key string, start bool) bool {
 // does not check.
 func (b *contractBuilder) notValidated(notes []string, width int) {
 	n := 0
-	var other []string
 	for _, d := range notes {
-		switch {
-		case d == inspectionNote:
-		case strings.HasPrefix(d, unsupportedNote):
+		if strings.HasPrefix(d, unsupportedNote) {
 			n++
-		default:
-			other = append(other, d)
 		}
 	}
 	if n > 0 {
 		b.blank()
 		b.line(0, sp(fmt.Sprintf("▲ %d part%s of this contract %s not validated. Requests still send as written;", n, plural(n, "", "s"), plural(n, "is", "are")), warnStyle))
 		b.line(0, sp("  responses are not checked in those parts.", warnStyle))
-	}
-	for _, d := range other {
-		b.text("▲ "+d, warnStyle, width)
 	}
 }
 
@@ -388,7 +382,7 @@ func (b *contractBuilder) operation(spec *project.Specification, e project.Endpo
 	if id, _ := op["operationId"].(string); id != "" {
 		facts = append(facts, "operationId "+id)
 	}
-	if tags := stringList(op["tags"]); len(tags) > 0 {
+	if tags := uniqueStrings(stringList(op["tags"])); len(tags) > 0 {
 		facts = append(facts, plural(len(tags), "tag ", "tags ")+strings.Join(tags, ", "))
 	}
 	if deprecated, _ := op["deprecated"].(bool); deprecated {
@@ -403,12 +397,17 @@ func (b *contractBuilder) operation(spec *project.Specification, e project.Endpo
 	b.parameters(e)
 	b.requestBody(e)
 	b.responses(e)
-	if callbacks := object(op["callbacks"]); len(callbacks) > 0 {
-		b.section("Callbacks")
-		for _, name := range sortedKeys(callbacks) {
-			b.pick(0, sp(name, bold), plain("  "), sp("not validated", warnStyle), plain("  "), sp("callbacks are not supported yet", quiet))
-		}
+	b.responseHeaders(e)
+	b.links(e)
+	b.section("Callbacks")
+	callbacks := object(op["callbacks"])
+	if len(callbacks) == 0 {
+		b.line(0, sp("none", quiet))
 	}
+	for _, name := range sortedKeys(callbacks) {
+		b.pick(0, sp(name, bold), plain("  "), sp("not validated", warnStyle), plain("  "), sp("callbacks are not supported yet", quiet))
+	}
+	b.diagnostics(spec, e, width)
 	b.blank()
 	b.line(0, sp("End of contract.", quiet))
 }
@@ -669,32 +668,155 @@ func (b *contractBuilder) responses(e project.Endpoint) {
 		}
 		spans = append(spans, plain(strings.Join(facts, " · ")))
 		key := "res:" + code
-		headers := object(r["headers"])
 		row := cRow{spans: spans, pick: true, ref: ref}
-		if schema != nil || len(headers) > 0 {
+		if schema != nil {
 			row.key, row.open = key, b.isOpen(key, false)
 		}
 		b.rows = append(b.rows, row)
 		if !row.open {
 			continue
 		}
-		if schema != nil {
-			if expandable(schema) {
-				b.children(1, schema, key)
-			} else {
-				b.node(1, "", nil, schema, key+"/body", false)
-			}
+		if expandable(schema) {
+			b.children(1, schema, key)
+		} else {
+			b.node(1, "", nil, schema, key+"/body", false)
+		}
+	}
+}
+
+// responseHeaders lists the headers each response declares, under its code.
+func (b *contractBuilder) responseHeaders(e project.Endpoint) {
+	responses := object(e.Operation["responses"])
+	any := false
+	for _, code := range sortedKeys(responses) {
+		headers := object(object(responses[code])["headers"])
+		if len(headers) == 0 {
+			continue
+		}
+		any = true
+		b.blank()
+		b.line(0, sp("Response headers", accentBold), sp("  "+code, quiet))
+		width := 0
+		for name := range headers {
+			width = max(width, len(name))
 		}
 		for _, name := range sortedKeys(headers) {
 			h := object(headers[name])
 			hs := object(h["schema"])
 			if hs == nil {
-				hs = h
+				hs = h // Swagger 2 keeps the type on the header.
 			}
 			required, _ := h["required"].(bool)
-			b.pick(1, sp("header ", quiet), sp(name, bold), plain("  "), sp(strings.Join(b.facts(hs, &required, false), " · "), quiet))
+			facts := b.facts(hs, &required, false)
+			if desc, _ := h["description"].(string); desc != "" {
+				facts = append(facts, desc)
+			}
+			b.pick(0, sp(pad(name, min(width, 28)), bold), plain("  "), sp(strings.Join(facts, " · "), quiet))
 		}
 	}
+	if !any {
+		b.section("Response headers")
+		b.line(0, sp("none", quiet))
+	}
+}
+
+// links lists the follow-up operations responses point to. Reqscope shows
+// them but does not follow or check them.
+func (b *contractBuilder) links(e project.Endpoint) {
+	b.section("Links")
+	responses := object(e.Operation["responses"])
+	found := false
+	for _, code := range sortedKeys(responses) {
+		links := object(object(responses[code])["links"])
+		for _, name := range sortedKeys(links) {
+			found = true
+			l := object(links[name])
+			target, _ := l["operationId"].(string)
+			if target != "" {
+				target = "operationId " + target
+			} else if ref, _ := l["operationRef"].(string); ref != "" {
+				target = "operationRef " + ref
+			}
+			b.pick(0, sp(code+" › "+name, bold), plain("  "), sp(target, quiet))
+			b.line(1, sp("not validated", warnStyle), plain("  "), sp("links are not supported yet", quiet))
+		}
+	}
+	if !found {
+		b.line(0, sp("none", quiet))
+	}
+}
+
+// diagnostics lists, in the API's own terms, every importer note about the
+// operation: what is not validated and where, and anything else it said.
+func (b *contractBuilder) diagnostics(spec *project.Specification, e project.Endpoint, width int) {
+	b.section("Diagnostics")
+	notes := endpointNotes(spec.Diagnostics, e)
+	if len(notes) == 0 {
+		b.line(0, sp("none", quiet))
+		return
+	}
+	prefix := "/paths/" + e.Path + "/" + strings.ToLower(e.Method) + "/"
+	for _, d := range notes {
+		pointer, ok := strings.CutPrefix(d, unsupportedNote)
+		if !ok {
+			b.text("▲ "+d, warnStyle, width)
+			continue
+		}
+		rest := pointer[strings.Index(pointer, prefix)+len(prefix):]
+		i := strings.LastIndex(rest, "/")
+		kw := rest[i+1:]
+		place := operationPlace(e, rest[:max(0, i)])
+		if place == "" {
+			place = "operation"
+		}
+		b.pick(0, sp("▲ "+place, warnStyle), plain("  "), sp("not validated: \""+kw+"\" is unsupported", quiet))
+	}
+}
+
+// operationPlace turns a pointer inside an operation into the words the
+// viewer uses: a response code or the request body, then field names.
+func operationPlace(e project.Endpoint, pointer string) string {
+	// Media types hold a slash, so the schema is found by name, not by part.
+	var head []string
+	tail := pointer
+	switch {
+	case strings.HasPrefix(pointer, "responses/"):
+		code, after, _ := strings.Cut(strings.TrimPrefix(pointer, "responses/"), "/")
+		head, tail = []string{code}, after
+	case strings.HasPrefix(pointer, "requestBody"):
+		head, tail = []string{"request body"}, strings.TrimPrefix(pointer, "requestBody")
+	case strings.HasPrefix(pointer, "parameters/"):
+		index, after, _ := strings.Cut(strings.TrimPrefix(pointer, "parameters/"), "/")
+		name := "parameter " + index
+		if n, err := strconv.Atoi(index); err == nil {
+			if p := object(listAt(e.Operation["parameters"], n)); p != nil {
+				name = fmt.Sprint("parameter ", p["name"])
+			}
+		}
+		head, tail = []string{name}, after
+	}
+	if i := strings.Index(tail, "/schema"); i >= 0 && strings.Contains(tail[:i]+"/", "content/") {
+		tail = tail[i:]
+	}
+	parts := head
+	for _, part := range strings.Split(tail, "/") {
+		switch part {
+		case "", "schema", "properties", "content":
+		case "items":
+			parts = append(parts, "[]")
+		default:
+			parts = append(parts, part)
+		}
+	}
+	return strings.Join(parts, " › ")
+}
+
+func listAt(v any, i int) any {
+	l := anyList(v)
+	if i < 0 || i >= len(l) {
+		return nil
+	}
+	return l[i]
 }
 
 // schemaPage lays out one named schema: its fields, where operations use
@@ -1091,6 +1213,19 @@ func containsUnsupported(v any) bool {
 
 func object(v any) map[string]any { m, _ := v.(map[string]any); return m }
 func anyList(v any) []any         { l, _ := v.([]any); return l }
+
+// uniqueStrings drops repeats, keeping the first of each.
+func uniqueStrings(list []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range list {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
 
 func stringList(v any) []string {
 	var out []string

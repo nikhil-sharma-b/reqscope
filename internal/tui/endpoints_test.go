@@ -136,7 +136,7 @@ func TestEndpointFindAndTagGroups(t *testing.T) {
 	rejectScreen(t, m, "POST")
 	press(m, "esc", ":")
 	typeText(m, "view contract")
-	press(m, "enter")
+	press(m, "enter", "G")
 	wantScreen(t, m, "· contract", "End of contract.")
 }
 

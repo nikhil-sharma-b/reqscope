@@ -29,7 +29,13 @@ paths:
         - {name: include, in: query, schema: {type: string, enum: [owner, photos]}}
         - {name: X-Request-Id, in: header, schema: {type: string, format: uuid}, example: 3f2a9c1e}
       responses:
-        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
+        '200':
+          description: OK
+          headers:
+            X-Rate-Limit: {description: calls left this hour, schema: {type: integer}}
+          links:
+            GetOwner: {operationId: getOwner}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}}
         '404': {description: Pet not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
     put:
       summary: Update a pet
@@ -69,6 +75,7 @@ components:
       properties:
         code: {type: integer}
         message: {type: string}
+        details: {not: {type: string}}
     Owned:
       type: object
       properties:
@@ -197,4 +204,18 @@ func TestLongContractShowsItsPositionInThePaneTitle(t *testing.T) {
 	}
 	press(m, "G")
 	wantScreen(t, m, "End of contract.")
+}
+
+func TestContractEndsWithHeadersLinksCallbacksAndDiagnostics(t *testing.T) {
+	m := contractModel(t)
+	openContract(t, m, "Find pet by ID")
+	press(m, "G")
+	wantScreen(t, m, "Response headers  200", "X-Rate-Limit", "integer · optional · calls left this hour",
+		"Links", "200 › GetOwner", "operationId getOwner", "links are not supported yet",
+		"Callbacks", "Diagnostics", "▲ 404 › details", "not validated: \"not\" is unsupported",
+		"not validated: \"links\" is unsupported", "End of contract.")
+	press(m, "esc", "esc")
+	openContract(t, m, "Update a pet")
+	press(m, "G")
+	wantScreen(t, m, "Response headers", "Links", "Callbacks", "Diagnostics", "▲ request body › owner", "End of contract.")
 }
