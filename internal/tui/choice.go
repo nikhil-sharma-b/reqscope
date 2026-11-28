@@ -43,6 +43,8 @@ type choiceModal struct {
 	// enterLabel and escLabel word the keys line; choose and cancel by
 	// default.
 	enterLabel, escLabel string
+	// cancel runs when esc backs out, after the overlay closes.
+	cancel func(m *Model) tea.Cmd
 }
 
 // open selects the first safe option and returns the list ready to show.
@@ -70,6 +72,9 @@ func (c *choiceModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc":
 		m.modal = c.back
+		if c.cancel != nil {
+			return c.cancel(m)
+		}
 	case "enter":
 		m.modal = c.back
 		if run := c.options[c.cursor].run; run != nil {

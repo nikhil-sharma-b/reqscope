@@ -157,7 +157,7 @@ func (e *SaveConflict) Error() string {
 }
 
 // Unwrap keeps the conflict a revision_conflict for the CLI.
-func (e *SaveConflict) Unwrap() error { return &Error{"revision_conflict", e.Error()} }
+func (e *SaveConflict) Unwrap() error { return &Error{Code: "revision_conflict", Message: e.Error()} }
 
 // Recover finishes a save that was cut short and says how many files it
 // restored. A conflicting save is left alone and reported as *SaveConflict.

@@ -787,9 +787,12 @@ func (m *Model) reconcileDrafts() {
 	}
 }
 
-// send prepares off the UI goroutine, asks before production, then sends.
-func (m *Model) send() tea.Cmd {
-	d := m.req
+// send sends the request on screen.
+func (m *Model) send() tea.Cmd { return m.sendDraft(m.req) }
+
+// sendDraft prepares off the UI goroutine, stops at any safety gate, then
+// sends.
+func (m *Model) sendDraft(d *draft) tea.Cmd {
 	if m.busy != nil {
 		m.say("Wait for the running request, or press esc to cancel it")
 		return nil
@@ -816,14 +819,13 @@ func (m *Model) send() tea.Cmd {
 		p, err := project.PrepareRequestWithCredentials(root, env, request, true, creds)
 		return func(m *Model) tea.Cmd {
 			if err != nil {
-				m.fail(err)
+				if !m.blockedBy(d, err) {
+					m.fail(err)
+				}
 				return nil
 			}
 			if p.Classification == "production" {
-				m.modal = &confirmModal{title: "Send to production?", yes: "send", danger: true, private: true,
-					lines: []string{methodStyle(p.Method).Render(p.Method) + "  " + p.URL, "", quiet.Render("This environment is marked production.")},
-					onYes: func(m *Model) tea.Cmd { return m.startSend(key, request, p.Fingerprint) },
-					onNo:  func(m *Model) tea.Cmd { m.say("Not sent"); return nil }}
+				m.confirmProduction(d, request, p)
 				return nil
 			}
 			return m.startSend(key, request, "")
@@ -870,6 +872,10 @@ func (m *Model) finishSend(msg exchangeMsg) tea.Cmd {
 	d := m.drafts[msg.key]
 	if d != nil {
 		d.sending = false
+		// Something the send needed was missing; nothing left.
+		if msg.result.Transport == "not-started" && m.blockedBy(d, msg.err) {
+			return nil
+		}
 		if cancelled {
 			// Nothing came back, so there is no response to show.
 			d.exchange, d.view, d.cancelled = nil, responseBody{}, max(m.clock().Sub(d.sendStart), time.Millisecond)
@@ -898,6 +904,9 @@ func (m *Model) finishSend(msg exchangeMsg) tea.Cmd {
 		if c.Outcome == "failed" {
 			failed++
 		}
+	}
+	if d != nil {
+		m.afterResponse(d, ex)
 	}
 	text, kind := responseFlash(ex, d != nil && d.view.cut)
 	switch {

@@ -100,7 +100,7 @@ func petServer() *httptest.Server {
 			w.Header().Set("Content-Type", "image/png")
 			w.Write(append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 2048)...))
 		case path == "/pets/301":
-			http.Redirect(w, r, "https://api.petstore.test/v2/pets/42", http.StatusMovedPermanently)
+			http.Redirect(w, r, "/v2/pets/42", http.StatusMovedPermanently)
 		case path == "/pets/9999":
 			jsonBody(404, `{"code":404,"message":"Pet not found"}`)
 		case path == "/pets/500":
@@ -181,7 +181,7 @@ func TestResponseKindsSayWhatHappened(t *testing.T) {
 	})
 	t.Run("R11 redirect reported, not followed", func(t *testing.T) {
 		m := sendSaved(t, root, petDraft(ids, "GET", "/pets/{petId}", "301"))
-		wantScreen(t, m, "→ 301 Moved Permanently", "not followed", "Location", "https://api.petstore.test/v2/pets/42",
+		wantScreen(t, m, "→ 301 Moved Permanently", "not followed", "Location", "/v2/pets/42",
 			"Reqscope never follows redirects", "Next step", "If the move is permanent, update", "✕ 301 is not in the contract", "— for this operation", "▲ 301 not followed")
 	})
 	t.Run("R12 documented 4xx", func(t *testing.T) {

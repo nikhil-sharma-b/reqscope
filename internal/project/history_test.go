@@ -132,7 +132,8 @@ func TestHistoryRetainsFailedAdHocRunAndAssociation(t *testing.T) {
 
 func TestHistoryCleanupCannotDeleteProtectedCredentials(t *testing.T) {
 	const secret = "history-protected-credential"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(secret)) }))
+	// A response echoing the secret is never stored at all, so this one does not.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("plain response")) }))
 	defer server.Close()
 	root := requestWorkspace(t, server.URL)
 	store := &credentialStore{values: map[string]string{}}

@@ -533,6 +533,9 @@ func (m *Model) requestLine(d *draft, width int) []string {
 	method, _ := m.caseRoute(d.request)
 	dest, ok := m.destination(d)
 	state := d.state()
+	if e, found := m.envByID(m.data.activeEnv); found && e.Classification == "production" {
+		state = badStyle.Render("▲ production") + quiet.Render(" · ") + state
+	}
 	indent := strings.Repeat(" ", 9)
 	room := max(10, width-10)
 	var chunks []string

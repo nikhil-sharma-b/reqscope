@@ -17,10 +17,28 @@ const FormatVersion = 1
 type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Missing names what stopped a send before anything left, so an
+	// interactive adapter can offer the fix.
+	Missing *Missing `json:"-"`
 }
 
-func (e *Error) Error() string                    { return e.Message }
-func Fail(code, format string, args ...any) error { return &Error{code, fmt.Sprintf(format, args...)} }
+// Missing is a variable, credential or origin a send lacks. Env is the
+// environment ID it is missing from, when that is not the one sending.
+type Missing struct {
+	Kind string // variable, credential or origin
+	Name string
+	Env  string
+}
+
+func (e *Error) Error() string { return e.Message }
+func Fail(code, format string, args ...any) error {
+	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+// failMissing is Fail naming what is missing.
+func failMissing(missing Missing, code, format string, args ...any) error {
+	return &Error{Code: code, Message: fmt.Sprintf(format, args...), Missing: &missing}
+}
 
 type Locations struct {
 	Specs        string `json:"specs" yaml:"specs"`
@@ -43,6 +61,9 @@ type Environment struct {
 	Classification string            `json:"classification" yaml:"classification"`
 	BaseURLs       map[string]string `json:"baseURLs" yaml:"baseURLs"`
 	Variables      map[string]string `json:"variables" yaml:"variables"`
+	// ApprovedOrigins are origins besides the base URLs that interactive
+	// sends in this environment may reach.
+	ApprovedOrigins []string `json:"approvedOrigins,omitempty" yaml:"approvedOrigins,omitempty"`
 }
 type Resource struct {
 	Environment
@@ -89,6 +110,11 @@ func ValidateEnvironment(e Environment) error {
 	}
 	if e.BaseURLs == nil || e.Variables == nil {
 		return Fail("invalid_input", "baseURLs and variables must be objects")
+	}
+	for _, raw := range e.ApprovedOrigins {
+		if origin, err := Origin(raw); err != nil || origin != raw {
+			return Fail("invalid_input", "approved origin %q must be scheme://host[:port]", raw)
+		}
 	}
 	return nil
 }

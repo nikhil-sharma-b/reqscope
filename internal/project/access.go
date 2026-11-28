@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -20,7 +21,11 @@ type AccessReview struct {
 	BaseURLs       map[string]string `json:"baseURLs"`
 	Origins        map[string]string `json:"origins"`
 	Bindings       map[string]string `json:"bindings"`
-	Fingerprint    string            `json:"fingerprint"`
+	// Approved are the environment's approved origins, for interactive sends.
+	// They are left out of the fingerprint, so approving one never revokes
+	// the CLI's grant, which they do not extend.
+	Approved    []string `json:"-"`
+	Fingerprint string   `json:"fingerprint"`
 }
 type localAccess struct {
 	ProtectedPointers map[string]map[string][]string        `json:"protectedPointers,omitempty"`
@@ -180,6 +185,9 @@ func resolvedReview(e Environment, bindings map[string]string) (AccessReview, er
 		r.BaseURLs[module] = resolved
 		r.Origins[module] = origin
 	}
+	if len(e.ApprovedOrigins) > 0 {
+		r.Approved = slices.Sorted(slices.Values(e.ApprovedOrigins))
+	}
 	b, _ := json.Marshal(r)
 	r.Fingerprint = Digest(b)
 	return r, nil
@@ -233,6 +241,29 @@ func ApproveAccess(root string, review AccessReview) error {
 		a.Grants[e.ID] = current
 		return writeAccess(p, a)
 	})
+}
+
+// ApproveOrigin lets interactive sends in env reach raw's origin. The
+// approval is kept in that environment alone.
+func ApproveOrigin(root, env, raw string) error {
+	origin, err := Origin(raw)
+	if err != nil {
+		return err
+	}
+	s, err := Load(root)
+	if err != nil {
+		return err
+	}
+	e, err := s.Resolve(env)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(e.ApprovedOrigins, origin) {
+		return nil
+	}
+	next := e.Environment
+	next.ApprovedOrigins = slices.Sorted(slices.Values(append(slices.Clone(e.ApprovedOrigins), origin)))
+	return SaveEnvironment(root, next, e.Revision, false, false)
 }
 
 // CheckCLIAccess freshly resolves settings. target may be an override or redirect.

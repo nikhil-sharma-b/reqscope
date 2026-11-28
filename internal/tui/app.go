@@ -126,6 +126,8 @@ type Model struct {
 	compareFrom string
 
 	modal modal
+	// gate is the latest safety stop; it shows while its overlay is open.
+	gate *gate
 	// launch is the screen before a project is open: Welcome, creating a
 	// project, or a Problem. window holds the open project for this window.
 	launch launchScreen
@@ -743,6 +745,9 @@ func (m *Model) header(width int) []string {
 	if hasEnv {
 		url, problem = m.baseURL(e)
 	}
+	if g := m.activeGate(); g != nil && g.blocked != "" {
+		problem = g.blocked
+	}
 	right := func(sendsTo bool, u string) string {
 		s := chip
 		if sendsTo && hasEnv {
@@ -1134,7 +1139,7 @@ func (m *Model) overlay(base []string, width, height int) []string {
 	boxWidth := ansi.StringWidth(box[0])
 	x := max(0, (width-boxWidth)/2)
 	y := max(0, (height-len(box))/2)
-	if c, ok := m.modal.(*confirmModal); ok && c.private {
+	if p, ok := m.modal.(interface{ hidesScreen() bool }); ok && p.hidesScreen() {
 		base = block(nil, width, len(base))
 	}
 	out := make([]string, len(base))

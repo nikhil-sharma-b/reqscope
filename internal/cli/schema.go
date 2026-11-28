@@ -119,6 +119,7 @@ func schema(name string) (map[string]any, error) {
 		props["classification"] = map[string]any{"enum": []string{"nonproduction", "production"}}
 		props["baseURLs"] = map[string]any{"type": "object", "additionalProperties": map[string]string{"type": "string"}}
 		props["variables"] = props["baseURLs"]
+		props["approvedOrigins"] = map[string]any{"type": "array", "items": map[string]string{"type": "string"}}
 		required = append(required, "id", "classification", "baseURLs", "variables")
 		if name == "environment.update" {
 			props["revision"] = map[string]any{"type": "string", "pattern": "^[a-f0-9]{64}$"}

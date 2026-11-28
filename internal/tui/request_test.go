@@ -70,7 +70,7 @@ func TestProductionSendAsksFirstAndHidesTheDraft(t *testing.T) {
 	press(m, "n")
 	typeText(m, "/?token=ordinary")
 	press(m, "enter", "s")
-	wantScreen(t, m, "Send to production?", "GET  "+server.URL)
+	wantScreen(t, m, "Send this request to production?", "GET  "+server.URL)
 	rejectScreen(t, m, "token=")
 	press(m, "esc")
 	wantScreen(t, m, "Not sent")

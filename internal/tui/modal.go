@@ -81,6 +81,7 @@ type extraKey struct {
 }
 
 func (c *confirmModal) preferredWidth() int { return 76 }
+func (c *confirmModal) hidesScreen() bool    { return c.private }
 
 func (c *confirmModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()

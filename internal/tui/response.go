@@ -137,6 +137,8 @@ func (m *Model) responseLines(d *draft, width, height int) ([]string, scrollInfo
 	case d.cancelled > 0:
 		return append(lines, fmt.Sprintf("Cancelled after %.1f s. No response was received.", d.cancelled.Seconds()), "",
 			quiet.Render("The server may still have handled it."), "Press "+m.keyName(actSend)+" to send again."), scrollInfo{}
+	case m.gateNote(d) != "":
+		return append(lines, warnStyle.Render(clip(m.gateNote(d), width))), scrollInfo{}
 	case d.exchange == nil && m.busy != nil:
 		return append(lines, quiet.Render("Preparing the request…")), scrollInfo{}
 	case d.exchange == nil:
@@ -159,6 +161,8 @@ func (m *Model) responseLines(d *draft, width, height int) ([]string, scrollInfo
 	switch {
 	case location != "":
 		meta += "not followed"
+	case ex.SecretInResponse != nil:
+		meta += humanBytes(ex.RetainedBytes) + " · not stored"
 	case ex.Body == "" && !ex.Binary && !ex.BodyWithheld:
 		meta += "empty body"
 	default:
@@ -171,6 +175,9 @@ func (m *Model) responseLines(d *draft, width, height int) ([]string, scrollInfo
 		}
 	}
 	head := append(lines, statusBadge(ex.Status, statusText(ex.Status))+"  "+quiet.Render(clip(meta, max(0, width-24))))
+	if leak := ex.SecretInResponse; leak != nil {
+		head = append(head, badStyle.Render(clip("✕ Kept out of History: it held the secret "+leak.Name+", masked here.", width)))
+	}
 	if d.find != nil {
 		q := d.find.String()
 		head = append(head, accent.Render("/ ")+d.find.view(width-20, d.finding)+"  "+quiet.Render(fmt.Sprintf("%d line%s", d.findHits(q), plural(d.findHits(q), "", "s"))))
@@ -534,6 +541,8 @@ func responseFlash(ex project.Exchange, cut bool) (string, flashKind) {
 	text := fmt.Sprintf("%d in %s", ex.Status, duration(ex.DurationMS))
 	c := ex.Contract
 	switch {
+	case ex.SecretInResponse != nil:
+		return fmt.Sprintf("%d · not stored: it held a secret", ex.Status), flashErr
 	case ex.Status >= 300 && ex.Status < 400 && headerValue(ex.Headers, "Location") != "":
 		return fmt.Sprintf("%d not followed", ex.Status), flashWarn
 	case c != nil && c.Documented && c.Failed() > 0:

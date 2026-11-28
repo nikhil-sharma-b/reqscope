@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -94,6 +95,9 @@ type Exchange struct {
 	Contract *ContractResult `json:"contract,omitempty"`
 	// Failure names why no response came back.
 	Failure *TransportFailure `json:"failure,omitempty"`
+	// SecretInResponse names a credential sent with the request that came
+	// back in the response. The response is redacted and never stored.
+	SecretInResponse *SecretLeak `json:"secretInResponse,omitempty"`
 }
 
 // TransportFailure is why a request got no response. Kind is timeout, dns,
@@ -140,7 +144,7 @@ func expandVariables(raw string, vars map[string]string, active map[string]bool,
 		}
 		v, ok := vars[name]
 		if !ok {
-			return "", Fail("invalid_input", "undefined variable %q", name)
+			return "", failMissing(Missing{Kind: "variable", Name: name}, "invalid_input", "undefined variable %q", name)
 		}
 		if active[name] {
 			return "", Fail("invalid_input", "cyclic variables")
@@ -170,10 +174,10 @@ func requestAccess(root, env, module, target string, interactive bool) (AccessRe
 	if err != nil {
 		return r, err
 	}
-	if r.Origins[module] == "" || origin != r.Origins[module] {
-		return r, Fail("access_denied", "destination is outside the configured environment origin")
+	if r.Origins[module] != "" && origin == r.Origins[module] || slices.Contains(r.Approved, origin) {
+		return r, nil
 	}
-	return r, nil
+	return r, failMissing(Missing{Kind: "origin", Name: origin}, "access_denied", "destination is outside the configured environment origin")
 }
 func PrepareRequest(root, env string, d RequestDraft, interactive bool) (PreparedRequest, error) {
 	return PrepareRequestWithCredentials(root, env, d, interactive, DefaultCredentials)
@@ -444,6 +448,11 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 			result.Destination = c.Sanitize(SanitizedDestination(p.URL))
 		}
 		c.sanitizeExchange(&result, used)
+		if result.SecretInResponse != nil {
+			// A response that held a secret is kept out of History.
+			result.RunID = ""
+			return
+		}
 		request := c.historyRequestEvidence(p, d, used)
 		input, _ := json.Marshal(struct {
 			Draft      RequestDraft
@@ -613,6 +622,7 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 	if !result.Binary {
 		result.Body = string(b)
 	}
+	result.SecretInResponse = c.secretIn(result, used)
 	var captureErr error
 	if opts.captureResponse != nil {
 		captureErr = opts.captureResponse(&result)

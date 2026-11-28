@@ -437,7 +437,7 @@ func Init(root, name string, preview bool) (Snapshot, error) {
 		if name == "production" {
 			class = "production"
 		}
-		e := Environment{uuid.NewString(), name, class, map[string]string{}, map[string]string{}}
+		e := Environment{ID: uuid.NewString(), Name: name, Classification: class, BaseURLs: map[string]string{}, Variables: map[string]string{}}
 		b, _ := yaml.Marshal(e)
 		changes = append(changes, Change{Path: filepath.Join("environments", e.ID+".yaml"), Content: b})
 		s.Environments = append(s.Environments, Resource{e, Digest(b)})
