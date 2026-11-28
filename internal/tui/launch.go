@@ -102,6 +102,9 @@ func (m *Model) openProject(root string) tea.Cmd {
 
 // Close lets go of the open project so another window may open it.
 func (m *Model) Close() {
+	if m.importing != nil {
+		m.importing.reset()
+	}
 	m.window.Close()
 	m.window = nil
 }
@@ -151,9 +154,9 @@ func (m *Model) showWelcome(dir string) {
 	w := &welcome{dir: dir}
 	w.options = []choiceOption{
 		{label: "Import an API spec", description: "Swagger UI link, OpenAPI URL or file. Sets the project up.",
-			run: func(m *Model) tea.Cmd { m.showCreate(dir, true, w); return nil }},
+			run: func(m *Model) tea.Cmd { m.openImport(dir, ""); return nil }},
 		{label: "Create an empty project", description: "Adds reqscope.yaml here. Import specs later.", gap: true,
-			run: func(m *Model) tea.Cmd { m.showCreate(dir, false, w); return nil }},
+			run: func(m *Model) tea.Cmd { m.showCreate(dir, w); return nil }},
 	}
 	w.recent = len(w.options)
 	now := m.clock()
@@ -291,22 +294,21 @@ func suggestName(dir string) string {
 	return name
 }
 
-// showCreate asks for the new project's name. The project goes in dir;
-// importing goes on to the import once it exists.
-func (m *Model) showCreate(dir string, thenImport bool, back launchScreen) {
+// showCreate asks for the new project's name. The project goes in dir.
+func (m *Model) showCreate(dir string, back launchScreen) {
 	m.launch = &fieldScreen{
 		title: "Create a project", sub: "in " + homePath(dir), label: "Name",
 		input: newInput(suggestName(dir), ""), note: "Letters, digits, - and _. Shown in the header and CLI.",
 		after: []string{"Creates reqscope.yaml, specs/, environments/, cases/ and scenarios/ here and adds .reqscope/ to .gitignore. Nothing else changes."},
 		check: checkProjectName, enterLabel: "create project", back: back,
-		submit: func(m *Model, name string) (tea.Cmd, string) { return m.createProject(dir, name, thenImport), "" },
+		submit: func(m *Model, name string) (tea.Cmd, string) { return m.createProject(dir, name), "" },
 	}
 }
 
 // createProject writes the project and opens Endpoints on it.
-func (m *Model) createProject(dir, name string, thenImport bool) tea.Cmd {
+func (m *Model) createProject(dir, name string) tea.Cmd {
 	if _, err := project.Init(dir, name, false); err != nil {
-		m.launch = m.problemFor(dir, err, func(m *Model) tea.Cmd { return m.createProject(dir, name, thenImport) })
+		m.launch = m.problemFor(dir, err, func(m *Model) tea.Cmd { return m.createProject(dir, name) })
 		return nil
 	}
 	cmd := m.openProject(dir)
@@ -315,9 +317,6 @@ func (m *Model) createProject(dir, name string, thenImport bool) tea.Cmd {
 	}
 	m.switchTab(endpointsTab)
 	m.ok("Created " + name)
-	if thenImport {
-		m.startImport("")
-	}
 	return cmd
 }
 

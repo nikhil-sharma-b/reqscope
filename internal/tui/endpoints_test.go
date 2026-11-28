@@ -42,12 +42,12 @@ func TestImportPreviewAndInspection(t *testing.T) {
 				file := filepath.Join(t.TempDir(), "api."+format)
 				os.WriteFile(file, []byte(document), 0600)
 				startImport(t, m, file)
-				wantScreen(t, m, "Import Pets?", "1 endpoint, 1 schema")
+				wantScreen(t, m, "Pets 1", "1 operation, 1 schema")
 				if specs, _ := project.Specifications(root); len(specs) != 0 {
 					t.Fatal("preview wrote")
 				}
 				press(m, "enter")
-				wantScreen(t, m, "/pets", "Imported 1 endpoint.")
+				wantScreen(t, m, "/pets", "Imported 1 operation")
 				// The wide layout previews the selection; enter there shows all of it.
 				wantScreen(t, m, "List pets", "Responses")
 				press(m, "tab", "enter")
@@ -69,7 +69,7 @@ func TestInvalidAndCancelledImport(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "api.yaml")
 	os.WriteFile(file, []byte("swagger: '9.0'\n"), 0600)
 	startImport(t, m, file)
-	wantScreen(t, m, "Import an API", "supported versions")
+	wantScreen(t, m, "Could not import the spec", "supported versions")
 	press(m, "esc")
 	rejectScreen(t, m, "supported versions")
 	if specs, _ := project.Specifications(root); len(specs) != 0 {
@@ -87,15 +87,15 @@ func TestImportRejectsChangedSourceAfterPreview(t *testing.T) {
 	startImport(t, m, file)
 	wantScreen(t, m, "missing reference")
 	os.WriteFile(model, []byte("Pet: {type: string, x-team: pets}\n"), 0600)
-	press(m, "enter")
-	wantScreen(t, m, "0 endpoints, 1 schema")
+	press(m, "down", "enter")
+	wantScreen(t, m, "0 operations, 1 schema")
 	os.WriteFile(model, []byte("Pet: {type: integer, x-team: pets}\n"), 0600)
 	press(m, "enter")
 	wantScreen(t, m, "The source changed since the preview")
 	if specs, _ := project.Specifications(root); len(specs) != 0 {
 		t.Fatal("changed preview applied")
 	}
-	press(m, "esc")
+	press(m, "esc", "esc")
 	if specs, _ := project.Specifications(root); len(specs) != 0 {
 		t.Fatal("cancel applied")
 	}
@@ -150,6 +150,8 @@ func TestSourceApprovalSelectionAndCancellation(t *testing.T) {
 		switch r.URL.Path {
 		case "/docs":
 			fmt.Fprint(w, `<script>SwaggerUIBundle({urls:[{name:'First',url:'first.json'},{name:'Second',url:'second.json'}]})</script>`)
+		case "/first.json":
+			fmt.Fprint(w, `{"openapi":"3.1.0","info":{"title":"First","version":"1"},"paths":{}}`)
 		case "/second.json":
 			fmt.Fprint(w, `{"openapi":"3.1.0","info":{"title":"Pets","version":"1"},"paths":{"/second":{"get":{"responses":{"200":{"description":"OK"}}}}}}`)
 		default:
@@ -162,15 +164,18 @@ func TestSourceApprovalSelectionAndCancellation(t *testing.T) {
 	if calls != 0 {
 		t.Fatal("contacted the origin before approval")
 	}
-	wantScreen(t, m, "Fetch from "+server.URL+"?")
-	press(m, "esc")
+	wantScreen(t, m, server.URL+" is not approved for importing", "› Cancel, don't fetch")
+	press(m, "enter")
+	if calls != 0 {
+		t.Fatal("the default choice fetched")
+	}
 	wantScreen(t, m, "Import an API", server.URL+"/docs")
 	press(m, "esc")
 	startImport(t, m, server.URL+"/docs")
-	press(m, "enter")
-	wantScreen(t, m, "Which API?", "First", "Second")
+	press(m, "down", "enter")
+	wantScreen(t, m, "Found 2 specs", "First", "Second")
 	press(m, "j", "enter")
-	wantScreen(t, m, "Import Pets?")
+	wantScreen(t, m, "Pets 1", "1 operation")
 	if specs, _ := project.Specifications(root); len(specs) != 0 {
 		t.Fatal("preview wrote")
 	}
@@ -195,8 +200,8 @@ func TestInvalidDiscoveredSourceOffersRawURL(t *testing.T) {
 	defer server.Close()
 	m := newModel(t, root, 150, 45)
 	startImport(t, m, server.URL+"/docs")
-	press(m, "enter")
-	wantScreen(t, m, "raw JSON/YAML URL", "invalid.json")
+	press(m, "down", "enter")
+	wantScreen(t, m, "No spec found", "raw JSON/YAML URL", "invalid.json")
 	if specs, _ := project.Specifications(root); len(specs) != 0 {
 		t.Fatal("failed import wrote")
 	}
@@ -231,8 +236,8 @@ func TestAuthenticatedImportUsesActiveEnvironmentCredential(t *testing.T) {
 	if calls != 0 {
 		t.Fatal("contacted the origin before approval")
 	}
-	press(m, "enter")
-	wantScreen(t, m, "Import Pets?")
+	press(m, "down", "enter")
+	wantScreen(t, m, "Pets 1", "0 operations")
 	rejectScreen(t, m, secret)
 	press(m, "enter")
 	if specs, err := project.Specifications(root); err != nil || len(specs) != 1 {
@@ -378,12 +383,12 @@ components:
 `), 0600)
 	m := newModel(t, root)
 	startImport(t, m, file)
-	wantScreen(t, m, "Import Sintio?", "2 endpoints, 3 schemas", "Ready to import", "use allOf", "oneOf", "responses are just not checked", "v details")
+	wantScreen(t, m, "Sintio 1", "2 operations, 3 schemas", "Ready to import", "use allOf", "oneOf", "responses are just not checked", "v details")
 	rejectScreen(t, m, "Unsupported constraint", "Notes")
 	press(m, "v")
 	wantScreen(t, m, "Import notes", "schema Invoice", "GET /sessions/{id}  responses/200", "esc back")
 	press(m, "esc")
-	wantScreen(t, m, "Import Sintio?")
+	wantScreen(t, m, "Sintio 1")
 	press(m, "enter")
 	// One endpoint's contract lists only its own notes.
 	moveTo(t, m, "/cards")

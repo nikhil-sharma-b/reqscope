@@ -424,13 +424,28 @@ func Apply(root string, changes []Change, preview bool) error {
 	return locked(root, func() error { return commit(root, changes, preview) })
 }
 func Init(root, name string, preview bool) (Snapshot, error) {
+	return initProject(root, name, preview, nil)
+}
+
+func initProject(root, name string, preview bool, spec *Specification) (Snapshot, error) {
 	if name == "" {
 		return Snapshot{}, Fail("invalid_input", "project name is required")
 	}
 	m := Manifest{FormatVersion: 1, ID: uuid.NewString(), Name: name, Locations: Locations{"specs", "environments", "cases", "scenarios"}, Modules: []string{}, Sources: []string{}}
+	if spec != nil {
+		m.Sources = append(m.Sources, spec.ID)
+		m.Modules = append(m.Modules, spec.ModuleID)
+	}
 	s := Snapshot{Manifest: m, Environments: []Resource{}}
 	b, _ := yaml.Marshal(m)
 	changes := []Change{{Path: "reqscope.yaml", Content: b}}
+	if spec != nil {
+		specChange, err := specificationChange(spec)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		changes = append(changes, specChange)
+	}
 	s.Revision = Digest(b)
 	for _, name := range []string{"local", "staging", "production"} {
 		class := "nonproduction"
@@ -457,6 +472,9 @@ func Init(root, name string, preview bool) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	err := locked(root, func() error {
+		if err := commit(root, changes, true); err != nil {
+			return err
+		}
 		for _, dir := range []string{"specs", "environments", "cases", "scenarios"} {
 			if err := safePath(root, dir); err != nil {
 				return err
@@ -465,14 +483,14 @@ func Init(root, name string, preview bool) (Snapshot, error) {
 				return err
 			}
 		}
-		if err := commit(root, changes, false); err != nil {
+		if err := ignoreLocalDir(root); err != nil {
 			return err
 		}
-		return ignoreLocalDir(root)
+		if err := reconcileAccess(root, &s); err != nil {
+			return err
+		}
+		return commit(root, changes, false)
 	})
-	if err == nil {
-		err = locked(root, func() error { return reconcileAccess(root, &s) })
-	}
 	return s, err
 }
 func Load(root string) (Snapshot, error) {

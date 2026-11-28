@@ -95,16 +95,28 @@ func TestCreatingAProjectOpensEmptyEndpoints(t *testing.T) {
 	wantScreen(t, m, "Import")
 }
 
-func TestImportFromWelcomeCreatesTheProjectThenImports(t *testing.T) {
+func TestImportFromWelcomeCreatesTheProjectOnlyAfterPreview(t *testing.T) {
 	dir := folder(t, "orders")
 	m := launch(t, dir)
 	press(m, "enter")
-	wantScreen(t, m, "Create a project", "orders")
-	press(m, "enter")
-	if _, err := project.Load(dir); err != nil {
+	wantScreen(t, m, "Import an API spec", "orders")
+	spec := []byte(`{"openapi":"3.1.0","info":{"title":"Orders","version":"1"},"paths":{"/orders":{"get":{"responses":{"200":{"description":"OK"}}}}}}`)
+	if err := os.WriteFile(filepath.Join(dir, "orders.json"), spec, 0600); err != nil {
 		t.Fatal(err)
 	}
-	wantScreen(t, m, "Import")
+	press(m, "tab")
+	wantScreen(t, m, "Choose a file", "orders.json")
+	press(m, "enter", "enter")
+	wantScreen(t, m, "1 operation", "Import and set up the project")
+	rejectScreen(t, m, "1 Endpoints")
+	if _, err := os.Stat(filepath.Join(dir, "reqscope.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("manifest exists before accepting the preview: %v", err)
+	}
+	press(m, "enter")
+	if specs, err := project.Specifications(dir); err != nil || len(specs) != 1 {
+		t.Fatalf("expected a project with one spec, got %d: %v", len(specs), err)
+	}
+	wantScreen(t, m, "1 Endpoints", "/orders", "✓ Imported 1 operation")
 }
 
 func TestAnInvalidNameKeepsCreateDisabled(t *testing.T) {

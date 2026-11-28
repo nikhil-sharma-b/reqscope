@@ -19,7 +19,8 @@ type Error struct {
 	Message string `json:"message"`
 	// Missing names what stopped a send before anything left, so an
 	// interactive adapter can offer the fix.
-	Missing *Missing `json:"-"`
+	Missing     *Missing    `json:"-"`
+	ImportIssue ImportIssue `json:"-"`
 }
 
 // Missing is a variable, credential or origin a send lacks. Env is the

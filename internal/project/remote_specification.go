@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -20,34 +22,59 @@ type SourceImportOptions struct {
 	Headers     []RequestField
 	Query       []RequestField
 	Credentials *Credentials
+	Context     context.Context
+	// OnUnapprovedOrigin lets an interactive import approve an origin for
+	// this attempt without writing a grant before the preview is accepted.
+	OnUnapprovedOrigin func(origin string) error
+	OnResourceVisited  func()
 }
 type SourceCandidate struct {
 	Name     string         `json:"name"`
 	Location string         `json:"location"`
 	Spec     map[string]any `json:"spec,omitempty"`
+	Title    string         `json:"-"`
+	Version  string         `json:"-"`
 }
 type SourceDiscovery struct {
-	Candidates []SourceCandidate `json:"candidates"`
-	Resources  []string          `json:"resources"`
-	Hint       string            `json:"hint,omitempty"`
-	Warnings   []string          `json:"warnings,omitempty"`
+	Candidates      []SourceCandidate `json:"candidates"`
+	Resources       []string          `json:"resources"`
+	Hint            string            `json:"hint,omitempty"`
+	Warnings        []string          `json:"warnings,omitempty"`
+	NeedsJavaScript bool              `json:"-"`
+	Checked         map[string]string `json:"-"`
+}
+
+// ValidateSourceURL checks a URL without loading a project or making a request.
+func ValidateSourceURL(raw string) error {
+	_, err := sourceURL(raw)
+	return err
 }
 
 func sourceURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", Fail("invalid_input", "enter an absolute HTTP(S) URL")
+	}
+	if u.User != nil {
+		return "", Fail("invalid_input", "remove user info")
+	}
+	if strings.Contains(raw, "#") {
+		return "", Fail("invalid_input", "remove the #fragment")
+	}
 	origin, err := Origin(raw)
 	if err != nil {
 		return "", err
 	}
-	u, _ := url.Parse(raw)
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
 		return "", Fail("invalid_input", "invalid source query parameters")
 	}
-	for name, values := range query {
-		if sensitivePosition(strings.ToLower(strings.ReplaceAll(name, "-", "_"))) {
-			return "", Fail("invalid_input", "source URLs must omit authentication parameters; use protected credential bindings")
+	for _, name := range slices.Sorted(maps.Keys(query)) {
+		normalized := strings.ToLower(strings.ReplaceAll(name, "-", "_"))
+		if normalized == "sig" || normalized == "signature" || sensitivePosition(normalized) {
+			return "", Fail("invalid_input", "remove %s (authentication parameter)", normalized)
 		}
-		for _, value := range values {
+		for _, value := range query[name] {
 			if strings.Contains(value, "{{") {
 				return "", Fail("invalid_input", "source URLs cannot embed credential references")
 			}
@@ -58,18 +85,30 @@ func sourceURL(raw string) (string, error) {
 
 // ApproveSourceOrigin is an interactive-only boundary. Grants are local to this project.
 func ApproveSourceOrigin(root, raw string) error {
-	return changeSourceOriginApproval(root, raw, true)
+	return ApproveSourceOrigins(root, []string{raw})
+}
+
+// ApproveSourceOrigins remembers reviewed grants in one local access update.
+func ApproveSourceOrigins(root string, urls []string) error {
+	return changeSourceOriginApproval(root, urls, true)
 }
 
 // RevokeSourceOrigin removes a project's local import origin approval.
 func RevokeSourceOrigin(root, raw string) error {
-	return changeSourceOriginApproval(root, raw, false)
+	return changeSourceOriginApproval(root, []string{raw}, false)
 }
 
-func changeSourceOriginApproval(root, raw string, approve bool) error {
-	origin, err := sourceURL(raw)
-	if err != nil {
-		return err
+func changeSourceOriginApproval(root string, urls []string, approve bool) error {
+	origins := make([]string, 0, len(urls))
+	for _, raw := range urls {
+		origin, err := sourceURL(raw)
+		if err != nil {
+			return err
+		}
+		origins = append(origins, origin)
+	}
+	if len(origins) == 0 {
+		return nil
 	}
 	return locked(root, func() error {
 		s, err := load(root)
@@ -80,16 +119,23 @@ func changeSourceOriginApproval(root, raw string, approve bool) error {
 		if err != nil {
 			return err
 		}
-		if approve == a.SourceOrigins[origin] {
-			return nil
-		}
-		if approve {
-			if a.SourceOrigins == nil {
-				a.SourceOrigins = map[string]bool{}
+		changed := false
+		for _, origin := range origins {
+			if approve == a.SourceOrigins[origin] {
+				continue
 			}
-			a.SourceOrigins[origin] = true
-		} else {
-			delete(a.SourceOrigins, origin)
+			changed = true
+			if approve {
+				if a.SourceOrigins == nil {
+					a.SourceOrigins = map[string]bool{}
+				}
+				a.SourceOrigins[origin] = true
+			} else {
+				delete(a.SourceOrigins, origin)
+			}
+		}
+		if !changed {
+			return nil
 		}
 		return writeAccess(p, a)
 	})
@@ -112,25 +158,33 @@ func checkSourceOrigin(root, raw string, opts SourceImportOptions) error {
 	if err != nil {
 		return err
 	}
-	if opts.Environment != "" && opts.Module != "" {
+	if opts.OnUnapprovedOrigin == nil && opts.Environment != "" && opts.Module != "" {
 		if _, err := CheckCLIAccess(root, opts.Environment, opts.Module, raw); err == nil {
 			return nil
 		}
 	}
-	return locked(root, func() error {
-		s, err := load(root)
+	approved := false
+	if root != "" {
+		err := locked(root, func() error {
+			s, err := load(root)
+			if err != nil {
+				return err
+			}
+			a, _, err := readAccess(root, s)
+			approved = a.SourceOrigins[origin]
+			return err
+		})
 		if err != nil {
 			return err
 		}
-		a, _, err := readAccess(root, s)
-		if err != nil {
-			return err
-		}
-		if !a.SourceOrigins[origin] {
-			return Fail("access_denied", "source origin %s requires approval in the TUI", origin)
-		}
+	}
+	if approved {
 		return nil
-	})
+	}
+	if opts.OnUnapprovedOrigin != nil && opts.Interactive {
+		return opts.OnUnapprovedOrigin(origin)
+	}
+	return Fail("access_denied", "source origin %s requires approval in the TUI", origin)
 }
 
 type sourceFetcher struct {
@@ -141,12 +195,22 @@ type sourceFetcher struct {
 }
 
 func (f *sourceFetcher) fetch(raw string) ([]byte, error) {
+	ctx := f.opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if f.resources >= 64 {
+		return nil, importFailure(ImportLimit, "source resource limit of 64 exceeded")
+	}
 	if err := checkSourceOrigin(f.root, raw, f.opts); err != nil {
 		return nil, err
 	}
 	f.resources++
-	if f.resources > 64 {
-		return nil, Fail("invalid_input", "source resource limit of 64 exceeded")
+	if f.opts.OnResourceVisited != nil {
+		defer f.opts.OnResourceVisited()
 	}
 	c := f.opts.Credentials
 	if c == nil {
@@ -164,7 +228,10 @@ func (f *sourceFetcher) fetch(raw string) ([]byte, error) {
 	if err := checkSourceOrigin(f.root, raw, f.opts); err != nil {
 		return nil, err
 	}
-	req, _ := http.NewRequestWithContext(context.Background(), "GET", raw, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", raw, nil)
+	if err != nil {
+		return nil, Fail("invalid_input", "invalid source URL")
+	}
 	headers, query := f.opts.Headers, f.opts.Query
 	if len(headers)+len(query) == 0 && f.opts.Environment != "" && f.opts.Module != "" {
 		items, err := credentialItems(f.root, f.opts.Environment)
@@ -194,7 +261,7 @@ func (f *sourceFetcher) fetch(raw string) ([]byte, error) {
 		if _, err = c.attach(f.root, f.opts.Environment, p); err != nil {
 			return nil, err
 		}
-		req = p.request
+		req = p.request.WithContext(ctx)
 	}
 	response, err := client.Do(req)
 	if err != nil {
@@ -215,6 +282,9 @@ func (f *sourceFetcher) fetch(raw string) ([]byte, error) {
 	}
 	if response.StatusCode != http.StatusOK {
 		response.Body.Close()
+		if response.StatusCode == http.StatusNotFound {
+			return nil, failMissing(Missing{Kind: "source", Name: SanitizedDestination(raw)}, "transport_error", "source resource returned HTTP 404")
+		}
 		return nil, Fail("transport_error", "source resource returned HTTP %d", response.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(response.Body, int64(10*1024*1024-f.bytes+1)))
@@ -224,7 +294,7 @@ func (f *sourceFetcher) fetch(raw string) ([]byte, error) {
 	}
 	f.bytes += len(b)
 	if f.bytes > 10*1024*1024 {
-		return nil, Fail("invalid_input", "source import exceeds 10 MiB")
+		return nil, importFailure(ImportSize, "source import exceeds 10 MiB")
 	}
 	// Prevent echoed credentials from reaching authoritative documents or refresh metadata.
 	if c.Sanitize(string(b)) != string(b) {
@@ -234,12 +304,34 @@ func (f *sourceFetcher) fetch(raw string) ([]byte, error) {
 }
 
 func DiscoverSource(root, raw string, opts SourceImportOptions) (SourceDiscovery, error) {
+	return discoverSource(root, raw, opts, false)
+}
+
+// DiscoverImportSource verifies Swagger UI's declared documents before
+// showing them as choices. Discovery and verification share the fetch limit.
+func DiscoverImportSource(root, raw string, opts SourceImportOptions) (SourceDiscovery, error) {
+	return discoverSource(root, raw, opts, true)
+}
+
+func discoverSource(root, raw string, opts SourceImportOptions, verify bool) (SourceDiscovery, error) {
 	result := SourceDiscovery{Candidates: []SourceCandidate{}, Resources: []string{}}
+	if verify {
+		result.Checked = map[string]string{}
+	}
 	if _, err := checkedSourceURL(root, raw, opts); err != nil {
 		return result, err
 	}
 	f := sourceFetcher{root: root, opts: opts}
 	seen := map[string]bool{}
+	documents := map[string]map[string]any{}
+	fetch := func(location string) ([]byte, error) {
+		result.Resources = append(result.Resources, location)
+		data, err := f.fetch(location)
+		if verify && err != nil {
+			result.Checked[location] = err.Error()
+		}
+		return data, err
+	}
 	var visit func(string, int) error
 	visit = func(location string, depth int) error {
 		if seen[location] {
@@ -247,26 +339,29 @@ func DiscoverSource(root, raw string, opts SourceImportOptions) (SourceDiscovery
 		}
 		seen[location] = true
 		if depth > 8 {
-			return Fail("invalid_input", "discovery depth limit exceeded")
+			return importFailure(ImportLimit, "discovery depth limit exceeded")
 		}
 		if _, err := checkedSourceURL(root, location, opts); err != nil {
 			return err
 		}
-		result.Resources = append(result.Resources, location)
-		b, err := f.fetch(location)
+		b, err := fetch(location)
 		if err != nil {
 			return err
 		}
-		var doc any
-		if Decode(b, &doc) == nil {
-			doc, _ = normalizeYAML(doc)
-			m := object(doc)
-			if m["openapi"] != nil || m["swagger"] != nil {
-				result.Candidates = append(result.Candidates, SourceCandidate{Name: location, Location: location})
-				return nil
-			}
+		if doc := sourceDocument(b); doc != nil {
+			documents[location] = doc
+			result.Candidates = append(result.Candidates, SourceCandidate{Name: location, Location: location})
+			return nil
 		}
 		candidates, resources := staticSourceConfiguration(string(b))
+		if verify {
+			result.Checked[location] = "No static spec URL"
+			if len(candidates)+len(resources) > 0 {
+				result.Checked[location] = "Static Swagger UI configuration"
+			} else if strings.Contains(string(b), "SwaggerUIBundle") || strings.Contains(string(b), "SwaggerUI(") {
+				result.NeedsJavaScript = true
+			}
+		}
 		base, _ := url.Parse(location)
 		for _, candidate := range candidates {
 			if candidate.Spec == nil {
@@ -301,6 +396,9 @@ func DiscoverSource(root, raw string, opts SourceImportOptions) (SourceDiscovery
 				continue
 			}
 			if err := visit(base.ResolveReference(u).String(), depth+1); err != nil {
+				if verify && isImportLimit(err) {
+					return err
+				}
 				if resourceError == nil {
 					resourceError = err
 				}
@@ -313,10 +411,68 @@ func DiscoverSource(root, raw string, opts SourceImportOptions) (SourceDiscovery
 		return nil
 	}
 	err := visit(raw, 0)
+	if verify && (err == nil || !isImportLimit(err) && len(result.Resources) > 1) {
+		candidates := result.Candidates
+		result.Candidates = nil
+		for _, candidate := range candidates {
+			doc := candidate.Spec
+			if doc == nil {
+				doc = documents[candidate.Location]
+				if !seen[candidate.Location] {
+					seen[candidate.Location] = true
+					b, fetchErr := fetch(candidate.Location)
+					if isImportLimit(fetchErr) {
+						return result, fetchErr
+					}
+					if fetchErr != nil {
+						result.Warnings = append(result.Warnings, fetchErr.Error())
+					} else {
+						doc = sourceDocument(b)
+						if doc == nil {
+							result.Checked[candidate.Location] = "Not an OpenAPI or Swagger document"
+						}
+					}
+					documents[candidate.Location] = doc
+				}
+			}
+			if doc == nil {
+				continue
+			}
+			info := object(doc["info"])
+			candidate.Title, _ = info["title"].(string)
+			candidate.Version, _ = doc["openapi"].(string)
+			if swagger, ok := doc["swagger"].(string); ok {
+				candidate.Version = "Swagger " + swagger
+			} else if candidate.Version != "" {
+				candidate.Version = "OpenAPI " + candidate.Version
+			}
+			if candidate.Version != "" {
+				result.Candidates = append(result.Candidates, candidate)
+			}
+		}
+		err = nil
+	}
 	if len(result.Candidates) == 0 {
 		result.Hint = "Static discovery found no specification. Supply the raw JSON/YAML URL with --url."
 	}
 	return result, err
+}
+
+func sourceDocument(b []byte) map[string]any {
+	var doc any
+	if Decode(b, &doc) == nil {
+		doc, _ = normalizeYAML(doc)
+		m := object(doc)
+		if m["openapi"] != nil || m["swagger"] != nil {
+			return m
+		}
+	}
+	return nil
+}
+
+func isImportLimit(err error) bool {
+	var failure *Error
+	return errors.As(err, &failure) && (failure.ImportIssue == ImportLimit || failure.ImportIssue == ImportSize)
 }
 
 func ImportSource(root string, candidate SourceCandidate, preview bool, expectedDigest string, opts SourceImportOptions) (Specification, error) {
@@ -365,7 +521,8 @@ func ImportSource(root string, candidate SourceCandidate, preview bool, expected
 	s, err := importResolvedSpecification(root, candidate.Location, "url", &r, v, preview, expectedDigest)
 	if err != nil {
 		var failure *Error
-		if errors.As(err, &failure) && (failure.Code == "invalid_input" || failure.Code == "unsupported_format") {
+		if errors.As(err, &failure) && (failure.Code == "invalid_input" || failure.Code == "unsupported_format") &&
+			(opts.OnUnapprovedOrigin == nil || failure.ImportIssue == "" && failure.Code != "unsupported_format") {
 			return Specification{}, Fail(failure.Code, "remote contract is invalid or has missing/cyclic references; check the raw specification")
 		}
 	}

@@ -131,10 +131,11 @@ type Model struct {
 	gate *gate
 	// launch is the screen before a project is open: Welcome, creating a
 	// project, or a Problem. window holds the open project for this window.
-	launch launchScreen
-	window *project.Window
-	flash  flash
-	busy   *busy
+	launch    launchScreen
+	importing *importFlow
+	window    *project.Window
+	flash     flash
+	busy      *busy
 	// now is the clock messages expire by; nil is the system clock.
 	now func() time.Time
 	// spinFrame is the busy spinner's frame; ticking tells the ticker
@@ -265,7 +266,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	model, cmd := m.update(msg)
-	m.ticking.Store(m.busy != nil || m.editorWait != nil || !m.flash.expires.IsZero())
+	m.ticking.Store(m.busy != nil || m.editorWait != nil || !m.flash.expires.IsZero() ||
+		m.importing != nil && m.importing.job != nil)
 	return model, cmd
 }
 
@@ -300,6 +302,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.poll(pollInterval)
 	case applyMsg:
 		return m, msg(m)
+	case importEvent:
+		return m, m.finishImportWork(msg)
 	case tea.PasteMsg:
 		m.paste(msg.Content)
 	case tea.KeyPressMsg:
@@ -351,6 +355,10 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	m.flash = flash{}
 	if key == "ctrl+c" {
+		if m.importing != nil && m.importing.job != nil {
+			m.importing.reset()
+			return nil
+		}
 		if m.busy != nil && m.busy.cancel != nil {
 			return m.cancelBusy()
 		}
@@ -361,6 +369,9 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.modal != nil {
 		return m.modal.update(m, msg)
+	}
+	if m.importing != nil {
+		return m.importing.key(m, msg)
 	}
 	if m.editorWait != nil {
 		if key == "esc" {
@@ -481,6 +492,12 @@ func (m *Model) paste(text string) {
 		return
 	}
 	if m.envs != nil {
+		return
+	}
+	if f := m.importing; f != nil {
+		if m.modal == nil && f.atEntry() {
+			f.input.insert(text)
+		}
 		return
 	}
 	if p, ok := m.launch.(interface{ paste(string) }); ok && m.modal == nil {
@@ -650,6 +667,8 @@ func (m *Model) View() tea.View {
 	switch {
 	case m.tooSmall():
 		lines = m.tooSmallView(width, height)
+	case m.importing != nil:
+		lines = m.importing.view(m, width, height)
 	case m.launch != nil:
 		lines = m.launchView(width, height)
 	case m.credErr != nil && m.root != "":
@@ -744,6 +763,9 @@ func (m *Model) header(width int) []string {
 	}
 	if g := m.activeGate(); g != nil && g.blocked != "" {
 		problem = g.blocked
+	}
+	if f := m.importing; f != nil && f.job != nil && f.choice != nil {
+		problem = "origin not approved"
 	}
 	right := func(sendsTo bool, u string) string {
 		s := chip
@@ -909,7 +931,10 @@ func (m *Model) hintBar(width int) string {
 
 // composeBar lays out hints, then help, then the message on the right.
 func (m *Model) composeBar(hints, help []string, width int) string {
-	msg := m.message()
+	return composeBarMessage(hints, help, width, m.message())
+}
+
+func composeBarMessage(hints, help []string, width int, msg string) string {
 	compose := func(left, msg string) string {
 		if msg == "" {
 			return pad(" "+left, width)
