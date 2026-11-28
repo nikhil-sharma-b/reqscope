@@ -30,6 +30,7 @@ const (
 	scopeRequest
 	scopeForm
 	scopeResponse
+	scopeContract
 	scopeCommand
 )
 
@@ -37,7 +38,7 @@ var scopeNames = map[scope]string{
 	scopeGlobal: "Everywhere", scopeNav: "Moving around", scopeBrowse: "Lists",
 	scopeEndpoints: "Endpoints", scopeSaved: "Saved requests", scopeScenarios: "Scenarios",
 	scopeHistory: "History", scopeEnvs: "Environments", scopeRequest: "Request",
-	scopeForm: "Request fields", scopeResponse: "Response", scopeCommand: "Commands",
+	scopeForm: "Request fields", scopeResponse: "Response", scopeContract: "Contract", scopeCommand: "Commands",
 }
 
 const (
@@ -60,6 +61,7 @@ const (
 	actRetention, actPrune, actAttachRun, actReloadCase              action = "history-retention", "prune-history", "attach-run", "reload-case"
 	actClearRequest, actCancel, actSaveAsNew                         action = "clear-request", "cancel", "save-as-new"
 	actCopyURL, actCopyPath                                          action = "copy-url", "copy-path"
+	actExpand, actFollowRef                                          action = "expand", "open-schema"
 )
 
 type actionDef struct {
@@ -95,9 +97,7 @@ func actionTable() []actionDef {
 		{actFilter, "find", "Find in the list", []string{"/"}, b, 2},
 
 		{actImport, "import", "Import an OpenAPI file or Swagger URL", []string{"i"}, []scope{scopeEndpoints}, 4},
-		{actContract, "contract", "View the full contract of the selection", []string{"v"}, []scope{scopeEndpoints}, 5},
 		{actNewRequest, "new", "Start a blank request", []string{"n"}, []scope{scopeEndpoints, scopeSaved}, 6},
-		{actSchemas, "schemas", "Switch between endpoints and schemas", []string{"s"}, []scope{scopeEndpoints}, 9},
 		{actRefreshSource, "refresh", "Re-read the API source and review the changes", []string{"R"}, []scope{scopeEndpoints}, 0},
 
 		{actRunCase, "run", "Send the saved request as saved", []string{"s"}, []scope{scopeSaved}, 2},
@@ -135,6 +135,9 @@ func actionTable() []actionDef {
 		{actBodyType, "body type", "Change the body type", []string{"t"}, []scope{scopeForm}, 0},
 		{actAttach, "attach", "Attach a file to the body", []string{"f"}, []scope{scopeForm}, 0},
 
+		{actExpand, "expand", "Expand or collapse the selected row", []string{"enter"}, []scope{scopeContract}, 1},
+		{actFollowRef, "open", "Open the named schema (Name →)", []string{"right"}, []scope{scopeContract}, 2},
+
 		{actFind, "find", "Find text in the response", []string{"/"}, []scope{scopeResponse}, 2},
 		{actCopy, "copy", "Copy the response body", []string{"y"}, []scope{scopeResponse}, 4},
 		{actHeaders, "headers", "Show or hide response headers", []string{"H"}, []scope{scopeResponse}, 5},
@@ -144,6 +147,8 @@ func actionTable() []actionDef {
 		{actReloadProject, "", "Reload the project files", nil, []scope{scopeCommand}, 0},
 		// Keyless commands that belong to a screen name it after
 		// scopeCommand, so the command menu lists them there.
+		{actContract, "", "View contract", nil, []scope{scopeCommand, scopeEndpoints}, 0},
+		{actSchemas, "", "Browse schemas", nil, []scope{scopeCommand, scopeEndpoints}, 0},
 		{actEditContract, "", "Add or change an endpoint or schema in the contract", nil, []scope{scopeCommand, scopeEndpoints}, 0},
 		{actExportContract, "", "Copy the contract documents to the clipboard", nil, []scope{scopeCommand, scopeEndpoints}, 0},
 		{actCompareIDs, "", "Compare two runs by ID", nil, []scope{scopeCommand, scopeHistory}, 0},
@@ -167,6 +172,7 @@ var contexts = map[string][]scope{
 	"environments": {scopeEnvs, scopeBrowse, scopeNav, scopeGlobal},
 	"form":         {scopeForm, scopeRequest, scopeNav, scopeGlobal},
 	"response":     {scopeResponse, scopeRequest, scopeNav, scopeGlobal},
+	"contract":     {scopeContract, scopeNav, scopeGlobal},
 }
 
 // KeyConfig is the optional keys.yaml: action names mapped to key lists. An

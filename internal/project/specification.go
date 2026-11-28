@@ -394,12 +394,18 @@ func importResolvedSpecification(root, abs, mode string, r *resolver, v any, pre
 	err = Apply(root, []Change{{Path: "reqscope.yaml", ExpectedRevision: snapshot.Revision, Content: manifest}, {Path: "specs/" + s.ID + ".yaml", Content: b}}, false)
 	return s, err
 }
+
+// UnsupportedKeywords are the contract features Reqscope shows but does not
+// check responses against.
+var UnsupportedKeywords = map[string]bool{"allOf": true, "anyOf": true, "oneOf": true, "not": true, "if": true, "then": true, "else": true,
+	"unevaluatedProperties": true, "patternProperties": true, "dependentSchemas": true, "contains": true, "prefixItems": true,
+	"callbacks": true, "webhooks": true, "links": true, "discriminator": true, "$dynamicRef": true}
+
 func inspectConstraints(v any, path string, diagnostics *[]string) {
 	switch v := v.(type) {
 	case map[string]any:
 		for _, k := range keys(v) {
-			switch k {
-			case "allOf", "anyOf", "oneOf", "not", "if", "then", "else", "unevaluatedProperties", "patternProperties", "dependentSchemas", "contains", "prefixItems", "callbacks", "webhooks", "links", "discriminator", "$dynamicRef":
+			if UnsupportedKeywords[k] {
 				*diagnostics = append(*diagnostics, fmt.Sprintf("Unsupported constraint or operation %s/%s", path, k))
 			}
 			inspectConstraints(v[k], path+"/"+k, diagnostics)

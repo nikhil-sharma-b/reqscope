@@ -133,6 +133,10 @@ func (m *Model) skipHeader(dir int) {
 }
 
 func (m *Model) navigate(id action) {
+	if m.context() == "contract" {
+		m.contractNavigate(id)
+		return
+	}
 	if m.screen == requestScreen && m.req != nil {
 		if m.respFocus {
 			m.req.scrollResponse(id, m.pageSize())
@@ -714,10 +718,33 @@ func (m *Model) schemaRows() []schemaRow {
 
 func (m *Model) schemaSource() source {
 	rows := m.schemaRows()
+	nameWidth := 0
+	for _, r := range rows {
+		nameWidth = max(nameWidth, ansi.StringWidth(r.schema.Name))
+	}
+	nameWidth = min(nameWidth, 28)
 	src := source{n: len(rows), header: noHeaders}
 	src.render = func(i, width int, selected bool) string {
 		r := rows[i]
-		return row([]span{sp(r.schema.Name, bold), plain("  "), sp(m.moduleName(r.spec.ModuleID), quiet)}, width, selected)
+		spans := []span{sp(pad(r.schema.Name, nameWidth), bold), plain("  ")}
+		if def := object(r.schema.Definition); def != nil {
+			spans = append(spans, sp(typeLabel(def, func(map[string]any) string { return "" }), quiet))
+		}
+		notes := 0
+		for _, d := range relevantNotes(r.spec.Diagnostics, "/schemas/"+r.schema.Name+"/", "/definitions/"+r.schema.Name+"/") {
+			if strings.HasPrefix(d, unsupportedNote) {
+				notes++
+			}
+		}
+		if notes > 0 {
+			spans = append(spans, sp(fmt.Sprintf(" · ▲ %d part%s not validated", notes, plural(notes, "", "s")), warnStyle))
+		} else if n := usedByCount(m.schemaUses(r.spec)[r.schema.Name]); n > 0 {
+			spans = append(spans, sp(fmt.Sprintf(" · used by %d operation%s", n, plural(n, "", "s")), quiet))
+		}
+		if len(m.data.specs) > 1 {
+			spans = append(spans, plain("  "), sp(m.moduleName(r.spec.ModuleID), quiet))
+		}
+		return row(spans, width, selected)
 	}
 	src.empty = []string{"No schemas."}
 	if len(m.data.specs) == 0 {

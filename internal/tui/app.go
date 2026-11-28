@@ -25,6 +25,9 @@ type screen int
 const (
 	browseScreen screen = iota
 	requestScreen
+	// contractScreen reads one operation or schema in full; contract holds
+	// its pages, the last on show.
+	contractScreen
 )
 
 type tabID int
@@ -97,6 +100,13 @@ type Model struct {
 	epCache     endpointCache
 	schemaCache schemaCache
 	preview     previewCache
+	// endpointList keeps the Endpoints list as it was while schemas are
+	// browsed, so leaving them comes back to the same row.
+	endpointList listState
+
+	contract     []*contractPage
+	schemaIdx    map[string]*schemaIndex
+	schemaIdxGen int
 
 	drafts    map[string]*draft
 	req       *draft
@@ -370,6 +380,9 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 
 // context names the screen in front of the person, which picks the live keys.
 func (m *Model) context() string {
+	if m.screen == contractScreen && m.contractPage() != nil {
+		return "contract"
+	}
 	if m.screen == requestScreen && m.req != nil {
 		if m.respFocus {
 			return "response"
@@ -393,6 +406,8 @@ func (m *Model) keyName(id action) string {
 
 func (m *Model) back() tea.Cmd {
 	switch {
+	case m.screen == contractScreen:
+		m.closeContractPage()
 	case m.rightFocused():
 		m.focusPane(false)
 	case m.screen == requestScreen:
@@ -402,6 +417,8 @@ func (m *Model) back() tea.Cmd {
 	case m.tab == historyTab && m.compareFrom != "":
 		m.compareFrom = ""
 		m.say("Comparison cancelled")
+	case m.tab == endpointsTab && m.schemas:
+		m.leaveSchemas()
 	}
 	return nil
 }
@@ -421,7 +438,7 @@ func (m *Model) focusPane(right bool) {
 		m.respFocus = right
 		return
 	}
-	m.detailFocus = right && m.listLen() > 0
+	m.detailFocus = right && m.listLen() > 0 && !(m.tab == endpointsTab && m.schemas)
 }
 
 // otherPane is what the focused pane's title says about the other one: the
@@ -485,7 +502,7 @@ func (m *Model) do(id action) tea.Cmd {
 		}
 		m.say("Nothing is running")
 	default:
-		for _, handler := range []func(action) (bool, tea.Cmd){m.endpointAction, m.caseAction, m.scenarioAction, m.historyAction, m.envAction, m.requestAction} {
+		for _, handler := range []func(action) (bool, tea.Cmd){m.contractAction, m.endpointAction, m.caseAction, m.scenarioAction, m.historyAction, m.envAction, m.requestAction} {
 			if handled, cmd := handler(id); handled {
 				return cmd
 			}
@@ -550,6 +567,7 @@ func slicesContains(list []scope, s scope) bool {
 
 func (m *Model) switchTab(t tabID) {
 	m.screen = browseScreen
+	m.contract = nil
 	m.tab = t
 	m.detailFocus, m.detailScroll = false, 0
 	if t == historyTab {
@@ -652,6 +670,8 @@ func (m *Model) workspaceView(width, height int) []string {
 	var body []string
 	if m.screen == requestScreen && m.req != nil {
 		body = m.requestView(width, bodyHeight)
+	} else if m.screen == contractScreen && m.contractPage() != nil {
+		body = m.contractView(width, bodyHeight)
 	} else {
 		body = m.browseView(width, bodyHeight)
 	}
@@ -930,6 +950,9 @@ func (m *Model) message() string {
 // footerHints are the hints for what has focus, at most three before ?, the
 // primary action first.
 func (m *Model) footerHints() []string {
+	if m.context() == "contract" {
+		return m.contractHints()
+	}
 	if m.screen == browseScreen {
 		if hints := m.browseHints(); hints != nil {
 			return hints
@@ -995,13 +1018,26 @@ func (m *Model) openLabel() string {
 func (m *Model) browseHints() []string {
 	switch {
 	case m.detailFocus:
-		return []string{m.hint(m.keyName(actOpen), m.openLabel(), hintPrimary), m.hint(m.keyName(actFocus), "back to list", hintPlain), m.hint("↑↓", "scroll", hintPlain)}
+		label := m.openLabel()
+		if _, ok := m.selectedEndpoint(); ok {
+			label = "view contract"
+		}
+		return []string{m.hint(m.keyName(actOpen), label, hintPrimary), m.hint(m.keyName(actFocus), "back to list", hintPlain), m.hint("↑↓", "scroll", hintPlain)}
 	case m.listLen() == 0 && m.lists[m.tab].query() != "" && !m.lists[m.tab].filtering:
 		hints := []string{m.hint("esc", "clear find", hintPrimary)}
 		if k := m.keys.key(actEnvironment); k != "" {
 			hints = append(hints, m.hint(k, "environment", hintPlain))
 		}
 		return hints
+	case m.tab == endpointsTab && m.schemas && !m.lists[m.tab].filtering:
+		var hints []string
+		if m.listLen() > 0 {
+			hints = append(hints, m.hint(m.keyName(actOpen), "open schema", hintPrimary))
+		}
+		if k := m.keys.key(actFilter); k != "" {
+			hints = append(hints, m.hint(k, "find", hintPlain))
+		}
+		return append(hints, m.hint("esc", "back to Endpoints", hintPlain))
 	case m.context() == "saved":
 		tone := hintPlain
 		if e, ok := m.envByID(m.data.activeEnv); ok && e.Classification == "production" {

@@ -220,7 +220,7 @@ func (c *commandMenu) content(m *Model, width, height int) (string, []string, []
 // screenNames title keys help.
 var screenNames = map[string]string{
 	"endpoints": "Endpoints", "saved": "Saved requests", "scenarios": "Scenarios", "history": "History",
-	"environments": "Environments", "form": "Request", "response": "Response",
+	"environments": "Environments", "form": "Request", "response": "Response", "contract": "Contract",
 }
 
 // helpModal lists this screen's keys, including those the hint bar leaves

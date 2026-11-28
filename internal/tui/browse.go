@@ -14,11 +14,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// previewCache keeps the one preview that is costly to render: a schema's
-// YAML, or an endpoint's body samples.
+// previewCache keeps the one preview that is costly to render: an
+// endpoint's body samples.
 type previewCache struct {
 	key     string
-	lines   []string
 	samples map[string][]string
 }
 
@@ -34,7 +33,7 @@ func (m *Model) browseView(width, height int) []string {
 		lines := m.listView(w-4, height-2)
 		l := &m.lists[m.tab]
 		other := ""
-		if hasPreview {
+		if hasPreview && !(m.tab == endpointsTab && m.schemas) {
 			other = m.otherPane("Preview")
 		}
 		return drawPane(pane{title: title, count: m.paneCount(), other: other, lines: lines,
@@ -43,6 +42,10 @@ func (m *Model) browseView(width, height int) []string {
 	preview := func(w int, focused bool) []string {
 		body, scroll := m.detailLines(w-4, height-2)
 		return drawPane(pane{title: m.previewTitle(), other: m.otherPane(title), lines: body, scroll: scroll, focused: focused}, w, height)
+	}
+	// Schemas are a list to pick from; each opens in the contract viewer.
+	if m.tab == endpointsTab && m.schemas {
+		return list(width, true)
 	}
 	// Below the split width one pane shows at a time: whichever has focus.
 	if width < splitWidth {
@@ -99,9 +102,6 @@ func (m *Model) previewLines(width int) []string {
 	switch m.tab {
 	case endpointsTab:
 		if m.schemas {
-			if r, ok := m.selectedSchema(); ok {
-				return m.schemaPreview(r, width)
-			}
 			return nil
 		}
 		if e, ok := m.selectedEndpoint(); ok {
@@ -338,15 +338,6 @@ func toYAML(v any) []byte {
 	return []byte(b.String())
 }
 
-func (m *Model) schemaYAML(r schemaRow) []string {
-	key := fmt.Sprintf("%d|%s|%s", m.data.specGen, r.spec.ID, r.schema.ID)
-	if m.preview.key != key {
-		b := toYAML(r.schema.Definition)
-		m.preview = previewCache{key: key, lines: strings.Split(strings.TrimRight(m.credentials.Sanitize(string(b)), "\n"), "\n")}
-	}
-	return m.preview.lines
-}
-
 // maxSampleLines keeps a large sample from pushing the rest of the details
 // off screen.
 const maxSampleLines = 30
@@ -385,14 +376,6 @@ func (m *Model) sampleLines(v any) []string {
 	}
 	if len(lines) > maxSampleLines {
 		lines = append(lines[:maxSampleLines], "…")
-	}
-	return lines
-}
-
-func (m *Model) schemaPreview(r schemaRow, width int) []string {
-	lines := []string{bold.Render(r.schema.Name), quiet.Render(m.moduleName(r.spec.ModuleID)), ""}
-	for _, line := range m.schemaYAML(r) {
-		lines = append(lines, yamlLine(line))
 	}
 	return lines
 }
@@ -687,11 +670,14 @@ func (m *Model) openSelection() tea.Cmd {
 	case endpointsTab:
 		if m.schemas {
 			if r, ok := m.selectedSchema(); ok {
-				m.modal = m.contractViewer(r.schema.Name, r.schema, r.spec)
+				m.openSchemaPage(r)
 			}
 			return nil
 		}
-		if e, ok := m.selectedEndpoint(); ok {
+		if e, ok := m.selectedEndpoint(); ok && m.detailFocus {
+			// Enter in the focused preview reads the whole contract.
+			m.openEndpointContract(e)
+		} else if ok {
 			m.openEndpoint(e)
 		} else if c, ok := m.selectedCase(); ok {
 			m.openCase(c)
@@ -717,19 +703,25 @@ func (m *Model) endpointAction(id action) (bool, tea.Cmd) {
 	case actImport:
 		m.startImport("")
 	case actContract:
-		if m.schemas {
-			if r, ok := m.selectedSchema(); ok {
-				m.modal = m.contractViewer(r.schema.Name, r.schema, r.spec)
-			}
+		if r, ok := m.selectedSchema(); ok && m.schemas {
+			m.openSchemaPage(r)
 		} else if e, ok := m.selectedEndpoint(); ok {
-			m.modal = m.contractViewer(e.Method+" "+e.Path, e.Endpoint, m.specByID(e.SourceID))
+			m.openEndpointContract(e)
+		} else {
+			m.say("Select an endpoint to view its contract")
 		}
 	case actNewRequest:
 		m.newRequest()
 	case actSchemas:
-		m.schemas = !m.schemas
-		m.lists[endpointsTab] = listState{}
-		m.skipHeader(1)
+		if len(m.data.specs) == 0 {
+			m.say("Import an API first")
+			return true, nil
+		}
+		m.switchTab(endpointsTab)
+		if !m.schemas {
+			m.endpointList, m.schemas = m.lists[endpointsTab], true
+			m.lists[endpointsTab] = listState{}
+		}
 	case actCopyURL, actCopyPath:
 		e, ok := m.selectedEndpoint()
 		if !ok || m.schemas {
@@ -752,6 +744,13 @@ func (m *Model) endpointAction(id action) (bool, tea.Cmd) {
 		return false, nil
 	}
 	return true, nil
+}
+
+// leaveSchemas returns to the endpoints list as it was left.
+func (m *Model) leaveSchemas() {
+	m.schemas = false
+	m.lists[endpointsTab], m.endpointList = m.endpointList, listState{}
+	m.skipHeader(1)
 }
 
 func (m *Model) specByID(id string) *project.Specification {
@@ -780,40 +779,6 @@ func (m *Model) selectedSource() *project.Specification {
 		}
 	}
 	return &m.data.specs[0]
-}
-
-func (m *Model) contractViewer(title string, value any, spec *project.Specification) modal {
-	b := toYAML(value)
-	text := string(b)
-	if spec != nil {
-		var notes []string
-		switch v := value.(type) {
-		case project.Endpoint:
-			notes = relevantNotes(spec.Diagnostics, "/paths/"+v.Path+"/"+strings.ToLower(v.Method)+"/", "operation: "+v.Path+" "+v.Method)
-		case project.Schema:
-			notes = relevantNotes(spec.Diagnostics, "/schemas/"+v.Name+"/", "/definitions/"+v.Name+"/")
-		default:
-			notes = spec.Diagnostics
-		}
-		text += "\n# From " + spec.Location + "\n"
-		for _, d := range notes {
-			if path, ok := strings.CutPrefix(d, unsupportedNote); ok {
-				i := strings.LastIndex(path, "/")
-				d = "Not used to check responses: " + path[i+1:] + " at " + path[:i]
-			}
-			text += "# " + d + "\n"
-		}
-	}
-	text = m.credentials.Sanitize(text)
-	var lines []string
-	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
-		if strings.HasPrefix(line, "#") {
-			lines = append(lines, quiet.Render(line))
-		} else {
-			lines = append(lines, yamlLine(line))
-		}
-	}
-	return &viewerModal{title: title, lines: lines, copyText: text}
 }
 
 func (m *Model) sourceOptions(location string) project.SourceImportOptions {

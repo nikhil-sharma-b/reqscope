@@ -5,9 +5,7 @@
 │ ▌GET     │   enter        Open the selection                                          │          │
 │  POST    │   /            Find in the list                                            │          │
 │  PUT     │   i            Import an OpenAPI file or Swagger URL                       │          │
-│          │   v            View the full contract of the selection                     │          │
 │          │   n            Start a blank request                                       │          │
-│          │   s            Switch between endpoints and schemas                        │          │
 │          │   R            Re-read the API source and review the changes               │          │
 │          │   u            Copy the full URL for the active environment; empty path    │          │
 │          │                inputs stay as {name}                                       │          │
@@ -24,7 +22,9 @@
 │          │   k  ↑         Move up                                                     │          │
 │          │   j  ↓         Move down                                                   │          │
 │          │   g  home      Jump to the top                                             │          │
-│          ├───────────────────────────────────────────────────────────── ↓ 1–24 of 31 ─┤          │
+│          │   G  end       Jump to the bottom                                          │          │
+│          │   ctrl+d  pgd… Page down                                                   │          │
+│          ├───────────────────────────────────────────────────────────── ↓ 1–24 of 29 ─┤          │
 │          │ j/k scroll   esc close                                                     │          │
 ╰──────────╰────────────────────────────────────────────────────────────────────────────╯──────────╯
  enter open request   / find   e environment   ? all keys                                           

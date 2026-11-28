@@ -48,14 +48,15 @@ func TestImportPreviewAndInspection(t *testing.T) {
 				}
 				press(m, "enter")
 				wantScreen(t, m, "/pets", "Imported 1 endpoint.")
-				// The wide layout previews the selection; v shows all of it.
+				// The wide layout previews the selection; enter there shows all of it.
 				wantScreen(t, m, "List pets", "Responses")
-				press(m, "v")
-				wantScreen(t, m, "description: List pets")
-				press(m, "esc", "s")
-				wantScreen(t, m, "1 schema", "Pet")
+				press(m, "tab", "enter")
+				wantScreen(t, m, "GET /pets · contract", "List pets")
+				press(m, "esc")
+				browseSchemas(m)
+				wantScreen(t, m, "Schemas 1", "Pet")
 				press(m, "enter")
-				wantScreen(t, m, "x-team")
+				wantScreen(t, m, "Pet", "Fields", "string")
 			})
 		}
 	}
@@ -99,7 +100,9 @@ func TestImportRejectsChangedSourceAfterPreview(t *testing.T) {
 		t.Fatal("cancel applied")
 	}
 	startImport(t, m, file)
-	press(m, "enter", "s", "enter")
+	press(m, "enter")
+	browseSchemas(m)
+	press(m, "enter")
 	wantScreen(t, m, "integer")
 }
 
@@ -131,8 +134,10 @@ func TestEndpointFindAndTagGroups(t *testing.T) {
 	typeText(m, "GET")
 	wantScreen(t, m, "Endpoints 2 of 3", "/stores")
 	rejectScreen(t, m, "POST")
-	press(m, "esc", "v")
-	wantScreen(t, m, "# From", "api.yaml", "Contract inspection only")
+	press(m, "esc", ":")
+	typeText(m, "view contract")
+	press(m, "enter")
+	wantScreen(t, m, "· contract", "End of contract.")
 }
 
 func TestSourceApprovalSelectionAndCancellation(t *testing.T) {
@@ -283,7 +288,8 @@ func TestContractExportAndRefreshUseSelectedSource(t *testing.T) {
 		files, sources = append(files, file), append(sources, s)
 	}
 	m := newModel(t, root, 160, 50)
-	press(m, "s", "j", ":")
+	browseSchemas(m)
+	press(m, "j", ":")
 	typeText(m, "copy the contract")
 	press(m, "enter")
 	wantScreen(t, m, "Second.yaml")
@@ -381,13 +387,15 @@ components:
 	press(m, "enter")
 	// One endpoint's contract lists only its own notes.
 	moveTo(t, m, "/cards")
-	press(m, "v")
-	wantScreen(t, m, "Contract inspection only")
-	rejectScreen(t, m, "Not used to check responses")
-	press(m, "esc")
+	press(m, "tab", "enter")
+	wantScreen(t, m, "GET /cards · contract")
+	rejectScreen(t, m, "not validated")
+	press(m, "esc", "esc")
 	moveTo(t, m, "/sessions/{id}")
-	press(m, "v")
-	wantScreen(t, m, "Not used to check responses: oneOf")
+	press(m, "tab", "enter")
+	moveTo(t, m, "200")
+	press(m, "enter")
+	wantScreen(t, m, "▲ 2 parts of this contract are not validated", "oneOf without a discriminator", "allOf is not supported yet")
 	rejectScreen(t, m, "Invoice")
 }
 
