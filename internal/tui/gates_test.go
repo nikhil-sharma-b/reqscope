@@ -150,7 +150,7 @@ func TestG4MissingCredentialOffersToAddIt(t *testing.T) {
 	}
 	calls(t, n, 0)
 	press(m, "enter")
-	wantScreen(t, m, "Credential for staging", "petstore-token")
+	wantScreen(t, m, "New credential for staging", "petstore-token")
 	calls(t, n, 0)
 }
 

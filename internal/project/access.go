@@ -243,9 +243,69 @@ func ApproveAccess(root string, review AccessReview) error {
 	})
 }
 
+// InspectApprovals lists this project's local import approvals and active CLI grants.
+// Request origins are kept on each Environment's ApprovedOrigins.
+func InspectApprovals(root string) (imports []string, cli map[string]bool, err error) {
+	cli = make(map[string]bool)
+	err = locked(root, func() error {
+		s, err := load(root)
+		if err != nil {
+			return err
+		}
+		a, _, err := readAccess(root, s)
+		if err != nil {
+			return err
+		}
+		for origin, allowed := range a.SourceOrigins {
+			if allowed {
+				imports = append(imports, origin)
+			}
+		}
+		slices.Sort(imports)
+		for _, e := range s.Environments {
+			// load reconciles grants against the current environment and bindings.
+			_, cli[e.ID] = a.Grants[e.ID]
+		}
+		return nil
+	})
+	return imports, cli, err
+}
+
+// RevokeAccess removes the local CLI grant without changing the environment.
+func RevokeAccess(root, env string) error {
+	return locked(root, func() error {
+		s, err := load(root)
+		if err != nil {
+			return err
+		}
+		e, err := s.Resolve(env)
+		if err != nil {
+			return err
+		}
+		a, p, err := readAccess(root, s)
+		if err != nil {
+			return err
+		}
+		if _, ok := a.Grants[e.ID]; !ok {
+			return nil
+		}
+		delete(a.Grants, e.ID)
+		return writeAccess(p, a)
+	})
+}
+
 // ApproveOrigin lets interactive sends in env reach raw's origin. The
 // approval is kept in that environment alone.
 func ApproveOrigin(root, env, raw string) error {
+	return changeOriginApproval(root, env, raw, true)
+}
+
+// RevokeOrigin removes an environment's explicit interactive origin approval.
+func RevokeOrigin(root, env, raw string) error {
+	return changeOriginApproval(root, env, raw, false)
+}
+
+func changeOriginApproval(root, env, raw string, approve bool) error {
 	origin, err := Origin(raw)
 	if err != nil {
 		return err
@@ -258,11 +318,17 @@ func ApproveOrigin(root, env, raw string) error {
 	if err != nil {
 		return err
 	}
-	if slices.Contains(e.ApprovedOrigins, origin) {
+	next := e.Environment
+	if approve == slices.Contains(next.ApprovedOrigins, origin) {
 		return nil
 	}
-	next := e.Environment
-	next.ApprovedOrigins = slices.Sorted(slices.Values(append(slices.Clone(e.ApprovedOrigins), origin)))
+	next.ApprovedOrigins = slices.Clone(next.ApprovedOrigins)
+	if approve {
+		next.ApprovedOrigins = append(next.ApprovedOrigins, origin)
+		slices.Sort(next.ApprovedOrigins)
+	} else {
+		next.ApprovedOrigins = slices.DeleteFunc(next.ApprovedOrigins, func(entry string) bool { return entry == origin })
+	}
 	return SaveEnvironment(root, next, e.Revision, false, false)
 }
 

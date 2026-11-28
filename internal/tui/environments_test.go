@@ -183,7 +183,7 @@ func TestEnvironmentEditSelectAndAllowCLI(t *testing.T) {
 	if _, err := project.CheckCLIAccess(root, "staging", "api", ""); err == nil {
 		t.Fatal("cancelling granted access")
 	}
-	press(m, "a", "y")
+	press(m, "a", "down", "enter")
 	if _, err := project.CheckCLIAccess(root, "staging", "api", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -297,22 +297,39 @@ func TestMaskedCredentialsReplaceDeleteAndSessionFallback(t *testing.T) {
 					press(m, "n")
 					typeText(m, "login")
 				}
-				wantScreen(t, m, "Credential for staging")
-				press(m, "tab", "tab")
+				wantScreen(t, m, "credential for staging")
+				press(m, "tab", "tab", "ctrl+u")
 				typeText(m, "api")
-				press(m, "tab")
+				press(m, "tab", "ctrl+u")
 				typeText(m, "https://api.example.test/")
 				press(m, "tab", "tab", "tab")
 				typeText(m, value)
 				wantScreen(t, m, "•••")
 				rejectScreen(t, m, value)
-				press(m, "enter")
-				if unavailable {
-					wantScreen(t, m, "Keychain unavailable")
+				press(m, "tab", "enter")
+				if replace {
+					wantScreen(t, m, "Replace login?", "CLI access")
+					if !selected(m, "Cancel, back to form") {
+						t.Fatal("replacement is not safe by default")
+					}
+					press(m, "enter")
+					if _, err := project.CheckCLIAccess(root, "staging", "api", ""); err != nil {
+						t.Fatalf("cancelling replacement revoked CLI access: %v", err)
+					}
+					press(m, "enter", "down", "enter")
+				}
+				if unavailable && !replace {
+					wantScreen(t, m, "Keychain unavailable", "Nothing was saved", "unlock the keychain and retry")
+					if !selected(m, "Keep login for this session only") {
+						t.Fatal("session-only fallback is not selected")
+					}
 					if states, _ := vault.Inspect(root, "staging"); len(states) != 0 && !replace {
 						t.Fatal("an unavailable keychain silently fell back to memory")
 					}
-					press(m, "y")
+					press(m, "down", "enter")
+					wantScreen(t, m, "New credential for staging", "•••")
+					rejectScreen(t, m, value)
+					press(m, "enter", "enter")
 				}
 			}
 			manageEnvironments(t, m)
@@ -323,7 +340,7 @@ func TestMaskedCredentialsReplaceDeleteAndSessionFallback(t *testing.T) {
 			if states, _ := vault.Inspect(root, "staging"); len(states) != 1 || !states[0].Configured {
 				t.Fatalf("not saved: %+v", states)
 			}
-			wantScreen(t, m, "login", "stored")
+			wantScreen(t, m, "login", map[bool]string{false: "system keychain", true: "session only"}[unavailable])
 			rejectScreen(t, m, "private-value")
 			review, _ := project.ReviewAccess(root, "staging")
 			project.ApproveAccess(root, review)
@@ -331,11 +348,107 @@ func TestMaskedCredentialsReplaceDeleteAndSessionFallback(t *testing.T) {
 			if _, err := project.CheckCLIAccess(root, "staging", "api", ""); err == nil {
 				t.Fatal("replacing a credential kept the CLI grant")
 			}
-			press(m, "d", "y")
+			press(m, "d", "down", "enter")
 			if states, _ := vault.Inspect(root, "staging"); len(states) != 0 || len(store.values) != 0 {
 				t.Fatal("not deleted")
 			}
 		})
+	}
+}
+
+func TestCredentialCanBeKeptForThisSessionOnly(t *testing.T) {
+	root := workspace(t, "https://api.example.test/v2", "staging", false)
+	store := &memoryStore{values: map[string]string{}}
+	vault := project.NewCredentials(store)
+	m := newCredentialModel(t, root, vault)
+	manageEnvironments(t, m)
+	moveTo(t, m, "staging")
+	press(m, "c", "n")
+	typeText(m, "token")
+	press(m, "tab", "right", "tab", "tab")
+	wantScreen(t, m, "https://api.example.test/v2", "Exact origin and path")
+	press(m, "tab", "right", "tab", "ctrl+u")
+	typeText(m, "api_key")
+	press(m, "tab")
+	typeText(m, "private-query-value")
+	wantScreen(t, m, "•••")
+	rejectScreen(t, m, "private-query-value")
+	press(m, "tab", "right")
+	wantScreen(t, m, "For this session only")
+	press(m, "enter")
+	wantScreen(t, m, "session only")
+	states, err := vault.Inspect(root, "staging")
+	want := project.CredentialBinding{Name: "token", Kind: "api-key", Module: "api", Destination: "https://api.example.test/v2", In: "query", Field: "api_key"}
+	if err != nil || len(states) != 1 || !states[0].Configured || states[0].Binding != want {
+		t.Fatalf("session credential: %+v, %v", states, err)
+	}
+	reopened, err := project.NewCredentials(store).Inspect(root, "staging")
+	if err != nil || len(reopened) != 1 || reopened[0].Configured || len(store.values) != 0 {
+		t.Fatalf("credential survived the session: %+v, %v", reopened, err)
+	}
+}
+
+func TestManageOriginApprovalsAndCLIAccess(t *testing.T) {
+	root := workspace(t, "https://api.example.test/v2", "staging", false)
+	m := newModel(t, root, 80, 24)
+	manageEnvironments(t, m)
+	moveTo(t, m, "Origins and CLI access…")
+	press(m, "enter", "enter", "tab")
+	typeText(m, "https://extra.example.test")
+	press(m, "enter")
+	wantScreen(t, m, "Approve origin?", "Allows interactive requests in staging")
+	if !selected(m, "Cancel") {
+		t.Fatal("origin approval is not safe by default")
+	}
+	press(m, "down", "enter")
+	d := project.RequestDraft{Module: "api", Method: "GET", URL: "https://extra.example.test/pets"}
+	if _, err := project.PrepareRequest(root, "staging", d, true); err != nil {
+		t.Fatal(err)
+	}
+	moveTo(t, m, "CLI · staging")
+	press(m, "enter")
+	wantScreen(t, m, "Allow the CLI to use staging?", "https://api.example.test/v2")
+	press(m, "down", "enter")
+	moveTo(t, m, "https://extra.example.test:443")
+	press(m, "enter")
+	wantScreen(t, m, "Revoke approval?", "Requests to this origin in staging will ask again")
+	if !selected(m, "Keep approval") {
+		t.Fatal("revocation was selected by default")
+	}
+	press(m, "enter")
+	if _, err := project.PrepareRequest(root, "staging", d, true); err != nil {
+		t.Fatalf("keeping the approval blocked the request: %v", err)
+	}
+	press(m, "enter", "down", "enter")
+	if _, err := project.PrepareRequest(root, "staging", d, true); err == nil {
+		t.Fatal("revoking the origin did not restore the request gate")
+	}
+	if _, err := project.CheckCLIAccess(root, "staging", "api", ""); err != nil {
+		t.Fatalf("revoking an origin removed the separate CLI grant: %v", err)
+	}
+	moveTo(t, m, "CLI · staging")
+	press(m, "enter", "down", "enter")
+	if _, err := project.CheckCLIAccess(root, "staging", "api", ""); err == nil {
+		t.Fatal("CLI grant survived revocation")
+	}
+
+	moveTo(t, m, "Approve an origin…")
+	press(m, "enter", "left", "left", "tab") // staging → local → imports
+	typeText(m, "https://specs.example.test")
+	press(m, "enter")
+	wantScreen(t, m, "Allows spec imports for this project on this machine.")
+	press(m, "down", "enter")
+	imports, _, err := project.InspectApprovals(root)
+	if err != nil || len(imports) != 1 || imports[0] != "https://specs.example.test:443" {
+		t.Fatalf("import approvals: %v, %v", imports, err)
+	}
+	moveTo(t, m, "https://specs.example.test:443")
+	press(m, "enter")
+	wantScreen(t, m, "Imports will need approval again")
+	press(m, "down", "enter")
+	imports, _, err = project.InspectApprovals(root)
+	if err != nil || len(imports) != 0 {
+		t.Fatalf("import approval survived revocation: %v, %v", imports, err)
 	}
 }
 
@@ -349,7 +462,7 @@ func TestUnreadableKeychainShowsOnlyIdentitiesUntilRecovered(t *testing.T) {
 		project.SaveEnvironment(root, e.Environment, e.Revision, false, false)
 	}
 	store := &memoryStore{values: map[string]string{}}
-	b := project.CredentialBinding{Name: "login", Kind: "bearer", Module: "api", Destination: "https://example.test/", In: "header", Field: "Authorization"}
+	b := project.CredentialBinding{Name: "login", Kind: "bearer", Module: "api", Destination: "https://example.test/private-value-from-unreadable-store", In: "header", Field: "Authorization"}
 	if err := project.NewCredentials(store).Save(root, "production", b, "private-value-from-unreadable-store", false); err != nil {
 		t.Fatal(err)
 	}
@@ -362,15 +475,16 @@ func TestUnreadableKeychainShowsOnlyIdentitiesUntilRecovered(t *testing.T) {
 	moveTo(t, m, production.ID)
 	press(m, "u")
 	wantScreen(t, m, "Requests go to "+production.ID)
-	press(m, "c", "n")
-	typeText(m, "login")
+	press(m, "c", "enter")
+	wantScreen(t, m, "Replace credential for")
+	rejectScreen(t, m, "private-value-from-unreadable-store")
 	press(m, "tab", "tab")
 	typeText(m, "api")
 	press(m, "tab")
 	typeText(m, "https://example.test/")
 	press(m, "tab", "tab", "tab")
 	typeText(m, "session-replacement")
-	press(m, "enter", "y")
+	press(m, "tab", "enter", "down", "enter", "enter")
 	if states, err := vault.Inspect(root, "production"); err != nil || len(states) != 1 || !states[0].Configured {
 		t.Fatalf("%+v %v", states, err)
 	}

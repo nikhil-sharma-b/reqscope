@@ -100,7 +100,16 @@ func (m *Model) blockedBy(d *draft, err error) bool {
 		c.title = "Credential " + miss.Name + " is not in the keychain for " + e.Name
 		c.lines = slices.DeleteFunc([]string{usedBy(d.request, "{{secret:"+miss.Name+"}}"), "Reqscope keeps credentials in the system keychain per", "environment and never in project files."}, func(s string) bool { return s == "" })
 		c.options = []choiceOption{{label: "Add " + miss.Name + " for " + e.Name, run: func(m *Model) tea.Cmd {
-			m.modal = m.credentialForm(e, miss.Name, false)
+			state := project.SecretState{Name: miss.Name}
+			if states, err := m.credentials.Inspect(m.root, e.ID); err == nil {
+				for _, candidate := range states {
+					if candidate.Name == miss.Name {
+						state = candidate
+						break
+					}
+				}
+			}
+			m.modal = m.credentialForm(e, state, false)
 			return nil
 		}}, cancel}
 	default:

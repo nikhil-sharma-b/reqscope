@@ -362,29 +362,26 @@ headers, retained byte count and binary/truncation flags in `data`.
 Protected credentials
 ---------------------
 
-On the Environments tab, select an environment and press `c` for its
-credentials, then `n` to add one or Enter to replace the selected one. Tab
+Press `e` and choose **Manage environments…**. Select an environment and open
+its credentials with `c`, then press `n` to add one or Enter to replace one. Tab
 moves between fields, arrows choose among options, and Enter on the last field
-saves. Value entry
-is masked, and stored values cannot be revealed. Basic credentials use
+saves. Value entry is masked, and stored values cannot be revealed. Basic credentials use
 `username:password`; bearer credentials contain the token alone. Bearer and
-basic credentials attach to Authorization. API keys may bind to an exact header,
-query field or the body. Bindings include the module, exact origin and exact
-URL path. A redirect to a different path requires a different binding and is
-rejected before sending credentials. Fields and paths do not use wildcards.
+basic credentials attach to Authorization. New API keys bind to one header or
+query parameter. New credentials are scoped to an API, exact origin and exact
+URL path. A redirect outside that scope is rejected before sending credentials.
 
-The credentials list shows names and whether each value is stored; `d` deletes
-one with confirmation. Adding, replacing or deleting a credential removes the
-environment's CLI approval. Use `a` on the environment to review and approve
-access again.
+The credentials list shows names and storage status; `d` opens the deletion
+choice. Adding, replacing or deleting a credential removes the environment's CLI
+approval. Use **Origins and CLI access…** in **Manage environments…** to review,
+approve or revoke request origins, import origins and CLI grants.
 
 Credential values use Linux Secret Service over D-Bus or the macOS Keychain.
-If the OS store is unavailable or locked, the TUI shows only environment IDs,
-explains the failure, and offers an explicit session-only choice; `r` retries
-once the store is unlocked. There is no plaintext fallback and no automatic
-installation or service configuration. Session values disappear when the process
-exits and cannot be used by a separate CLI process. Missing values require TUI
-replacement; ordinary project variables do not become protected credentials.
+Choose **For this session only** to keep a value in memory. If a keychain save
+fails, choose session storage or return to the form and retry after unlocking
+the keychain. If existing credentials cannot be read, the recovery screen shows
+only environment IDs; `r` retries the read. Session values disappear when the
+process exits and cannot be used by a separate CLI process.
 
 Request drafts contain opaque references, for example:
 
@@ -392,8 +389,9 @@ Request drafts contain opaque references, for example:
 {"module":"api","method":"GET","url":"/items","headers":[{"name":"Authorization","value":"{{secret:login}}"}]}
 ```
 
-A credential destination is an exact URL, or a URL whose path ends with `/*`
-to cover every path beneath that prefix: `https://api.example.com/v1/*`
+Existing credentials can retain a legacy body binding or a destination whose
+path ends in `/*` when the value is replaced. A destination such as
+`https://api.example.com/v1/*`
 allows `/v1/users` and `/v1/users/42`, but not `/v1`, `/v1evil` or paths
 with dot segments, empty segments or encoded separators. `*` is allowed only
 as the final segment.

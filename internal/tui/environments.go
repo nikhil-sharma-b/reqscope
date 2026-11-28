@@ -3,6 +3,8 @@ package tui
 import (
 	"fmt"
 	"maps"
+	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -169,41 +171,6 @@ func (m *Model) useEnv(e project.Resource) {
 		msg += " · " + k + " to switch back"
 	}
 	m.ok(msg)
-}
-
-func (m *Model) authorize(e project.Resource) {
-	r, err := project.ReviewAccess(m.root, e.ID)
-	if err != nil {
-		m.fail(err)
-		return
-	}
-	lines := []string{"Reqscope's CLI will be allowed to send requests to:", ""}
-	for _, id := range sortedKeys(r.BaseURLs) {
-		lines = append(lines, "  "+pad(m.moduleName(id), 20)+" "+r.BaseURLs[id])
-	}
-	if len(r.BaseURLs) == 0 {
-		lines = append(lines, quiet.Render("  no base URLs yet"))
-	}
-	lines = append(lines, "", bold.Render("Exact origins"))
-	for _, id := range sortedKeys(r.Origins) {
-		lines = append(lines, "  "+r.Origins[id])
-	}
-	if len(r.Bindings) > 0 {
-		lines = append(lines, "", bold.Render("Protected credentials"))
-		for _, name := range sortedKeys(r.Bindings) {
-			lines = append(lines, "  "+name+quiet.Render("  "+r.Bindings[name]))
-		}
-	}
-	lines = append(lines, "", quiet.Render("Changing these settings later revokes the approval. Review "+shortID(r.Fingerprint)))
-	title := "Allow the CLI to use " + e.Name + "?"
-	m.modal = &confirmModal{title: title, lines: lines, yes: "allow", danger: r.Classification == "production", onYes: func(m *Model) tea.Cmd {
-		if err := project.ApproveAccess(m.root, r); err != nil {
-			m.fail(err)
-			return nil
-		}
-		m.ok("The CLI can now send requests to " + e.Name)
-		return nil
-	}}
 }
 
 // envEditor edits the name, classification and base URLs together.
@@ -492,6 +459,7 @@ type credentialList struct {
 	env      project.Resource
 	states   []project.SecretState
 	cursor   int
+	pos      string
 	err      string
 	recovery bool
 }
@@ -510,6 +478,7 @@ func (m *Model) credentialList(e project.Resource, recovery bool) modal {
 }
 
 func (c *credentialList) preferredWidth() int { return 64 }
+func (c *credentialList) scrollNote() string  { return c.pos }
 
 func (c *credentialList) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
@@ -520,45 +489,57 @@ func (c *credentialList) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 	case "k", "up":
 		c.cursor = max(0, c.cursor-1)
 	case "n":
-		m.modal = m.credentialForm(c.env, "", c.recovery)
+		m.modal = m.credentialForm(c.env, project.SecretState{}, c.recovery)
 	case "enter":
 		if len(c.states) > 0 {
-			m.modal = m.credentialForm(c.env, c.states[c.cursor].Name, c.recovery)
+			m.modal = m.credentialForm(c.env, c.states[c.cursor], c.recovery)
 		}
 	case "d":
 		if len(c.states) == 0 {
 			return nil
 		}
 		name := c.states[c.cursor].Name
-		m.modal = &confirmModal{title: "Delete " + name + "?", yes: "delete", danger: true,
-			lines: []string{"The stored value is erased from this machine.", quiet.Render("The CLI loses access to this environment until you allow it again.")},
-			onYes: func(m *Model) tea.Cmd {
-				if err := m.credentials.Delete(m.root, c.env.ID, name); err != nil {
-					m.fail(err)
+		m.modal = (&choiceModal{title: "Delete " + name + "?", back: c,
+			lines: []string{"The CLI loses access to this environment until you allow it again."},
+			options: []choiceOption{{label: "Keep credential"}, {
+				label: "Delete", destructive: true, danger: true, consequence: "remove the value from this machine",
+				run: func(m *Model) tea.Cmd {
+					if err := m.credentials.Delete(m.root, c.env.ID, name); err != nil {
+						m.fail(err)
+						return nil
+					}
+					m.sync()
+					m.modal = m.credentialList(c.env, c.recovery)
+					m.ok("Deleted " + name)
 					return nil
-				}
-				m.sync()
-				m.modal = m.credentialList(c.env, c.recovery)
-				m.ok("Deleted " + name)
-				return nil
-			},
-			onNo: func(m *Model) tea.Cmd { m.modal = c; return nil }}
+				}}}}).open()
 	}
 	return nil
 }
 
 func (c *credentialList) content(m *Model, width, height int) (string, []string, []string) {
-	body := []string{quiet.Render("Values are kept in your system keychain and are never shown."), ""}
+	var body []string
+	for _, line := range wrap("Values stay in the system keychain or in memory for this session.", width) {
+		body = append(body, quiet.Render(line))
+	}
+	body = append(body, "")
 	if len(c.states) == 0 {
 		body = append(body, "No credentials yet.")
 	}
+	var rows []string
 	for i, s := range c.states {
-		state := sp("stored", okStyle)
+		state := sp("system keychain", okStyle)
+		if s.SessionOnly {
+			state = sp("session only", quiet)
+		}
 		if !s.Configured {
 			state = sp("missing", warnStyle)
 		}
-		body = append(body, row([]span{plain(pad(s.Name, width-10)), state}, width, i == c.cursor))
+		rows = append(rows, row([]span{plain(pad(middle(s.Name, width-17), width-16)), state}, width, i == c.cursor))
 	}
+	room := max(1, height-len(body))
+	scroll := max(0, c.cursor-room+1)
+	body = append(body, scrollLines(rows, &scroll, room, &c.pos)...)
 	if c.err != "" {
 		body = append(body, "", badStyle.Render(c.err))
 	}
@@ -575,69 +556,135 @@ func (c *credentialList) content(m *Model, width, height int) (string, []string,
 
 // credentialForm adds or replaces one credential. In recovery it shows no
 // project text, since unreadable secrets cannot be redacted from it.
-func (m *Model) credentialForm(e project.Resource, name string, recovery bool) modal {
+func (m *Model) credentialForm(e project.Resource, existing project.SecretState, recovery bool) modal {
+	const session = "session"
 	kinds := []string{"bearer", "api-key", "basic"}
-	module := &formField{label: "API", input: newInput("", "module name")}
-	if len(m.data.moduleList) > 0 && !recovery {
-		module = &formField{label: "API", choices: m.data.moduleList}
-		for _, id := range m.data.moduleList {
-			module.names = append(module.names, m.moduleName(id))
+	title := "New credential for "
+	if existing.Binding.Name != "" {
+		title = "Replace credential for "
+	}
+	binding := existing.Binding
+	if recovery {
+		binding = project.CredentialBinding{}
+	}
+	destination, moduleID := binding.Destination, binding.Module
+	field := binding.Field
+	if field == "" && binding.In != "body" {
+		field = "Authorization"
+	}
+	if !recovery && moduleID == "" {
+		moduleID = m.headerModule(e)
+		if review, err := project.ReviewAccess(m.root, e.ID); err == nil {
+			destination = review.BaseURLs[moduleID]
+			if u, err := url.Parse(destination); err == nil && u.IsAbs() {
+				u.RawQuery, u.ForceQuery = "", false
+				destination = u.String()
+			}
 		}
 	}
-	destination := ""
+	module := &formField{label: "API", input: newInput(moduleID, "module name")}
 	if !recovery && len(m.data.moduleList) > 0 {
-		if base := e.BaseURLs[m.data.moduleList[0]]; base != "" {
-			destination = strings.TrimRight(base, "/") + "/"
+		module = &formField{label: "API", choices: m.data.moduleList, cycle: true}
+		for i, id := range module.choices {
+			module.names = append(module.names, m.moduleName(id))
+			if id == moduleID {
+				module.choice = i
+			}
+		}
+		if binding.Module != "" && module.value() != binding.Module {
+			module = &formField{label: "API", input: newInput(moduleID, "module name")}
 		}
 	}
-	nameField := &formField{label: "Name", input: newInput(name, "login"), note: "Requests refer to it as {{secret:name}}"}
+	placements := []string{"header", "query"}
+	if binding.In == "body" {
+		placements = append(placements, "body")
+	}
+	nameField := &formField{label: "Name", input: newInput(existing.Name, "login"), note: "Requests refer to it as {{secret:name}}"}
 	value := &formField{label: "Value", input: newInput("", ""), note: "For basic, type username:password"}
 	value.input.mask = true
-	f := &formModal{title: "Credential for " + map[bool]string{false: e.Name, true: shortID(e.ID)}[recovery], label: "save",
-		note: []string{"Stored in your system keychain. Existing values are never shown; saving replaces them."},
-		fields: []*formField{
-			nameField,
-			{label: "Type", choices: kinds, names: []string{"bearer token", "API key", "basic auth"}},
-			module,
-			{label: "Sent to", input: newInput(destination, "https://api.example.com/"), note: "Exact URL, or end with /* to cover every path beneath it"},
-			{label: "Placed in", choices: []string{"header", "query", "body"}},
-			{label: "Field", input: newInput("Authorization", "Authorization"), note: "Header or parameter name; leave empty for a body"},
-			value,
-		}}
+	kind := &formField{label: "Type", choices: kinds, names: []string{"bearer token", "API key", "basic auth"}, choice: max(0, slices.Index(kinds, binding.Kind))}
+	target := &formField{label: "Sent to", input: newInput(destination, "https://api.example.com/"), note: "Exact origin and path"}
+	placement := &formField{label: "Send as", choices: placements, choice: max(0, slices.Index(placements, binding.In))}
+	fieldName := &formField{label: "Field", input: newInput(field, "header or query parameter name")}
+	storage := &formField{label: "Keep it", choices: []string{"keychain", session}, names: []string{"In the system keychain", "For this session only"},
+		cycle: true, note: "Session values are forgotten on quit and unavailable to the CLI"}
+	if existing.SessionOnly {
+		storage.choice = slices.Index(storage.choices, session)
+	}
+	f := &formModal{title: title + map[bool]string{false: e.Name, true: shortID(e.ID)}[recovery], label: "save",
+		note:   []string{"The value never goes into project files or History.", "Saving replaces any existing value and revokes CLI access for this environment."},
+		fields: []*formField{nameField, kind, module, target, placement, fieldName, value, storage},
+	}
 	f.cancel = func(m *Model) tea.Cmd { m.modal = m.credentialList(e, recovery); return nil }
 	f.submit = func(m *Model, f *formModal) (tea.Cmd, error) {
-		b := project.CredentialBinding{Name: strings.TrimSpace(f.fields[0].value()), Kind: f.fields[1].value(), Module: strings.TrimSpace(f.fields[2].value()), Destination: strings.TrimSpace(f.fields[3].value()), In: f.fields[4].value(), Field: strings.TrimSpace(f.fields[5].value())}
-		secret := f.fields[6].value()
-		done := func(m *Model) {
-			m.sync()
-			if recovery {
-				m.credErr = m.credentials.Refresh(m.root)
-			}
-			m.modal = m.credentialList(e, recovery)
-			m.ok("Saved " + b.Name + ". Allow CLI access again if the CLI needs it.")
+		b := project.CredentialBinding{
+			Name: strings.TrimSpace(nameField.value()), Kind: kind.value(), Module: strings.TrimSpace(module.value()),
+			Destination: strings.TrimSpace(target.value()), In: placement.value(), Field: strings.TrimSpace(fieldName.value()),
 		}
-		err := m.credentials.Save(m.root, e.ID, b, secret, false)
-		if pe, ok := err.(*project.Error); ok && pe.Code == "credential_unavailable" {
-			m.modal = &confirmModal{title: "Keychain unavailable", yes: "keep for this session",
-				lines: []string{"Your system keychain is locked or unavailable.", "Keep this credential in memory until Reqscope quits?"},
-				onYes: func(m *Model) tea.Cmd {
-					if err := m.credentials.Save(m.root, e.ID, b, secret, true); err != nil {
-						m.fail(err)
-						return nil
-					}
-					done(m)
-					return nil
-				},
-				onNo: func(m *Model) tea.Cmd { m.say("Credential not saved"); return nil }}
-			return nil, nil
+		// Existing broad bindings can be rotated in place. New bindings must be narrow.
+		if b != binding && (b.In == "body" || strings.Contains(b.Destination, "*")) {
+			return nil, project.Fail("invalid_input", "choose a header or query parameter and an exact destination path")
 		}
+		states, err := m.credentials.Inspect(m.root, e.ID)
 		if err != nil {
 			return nil, err
 		}
-		done(m)
+		_, cli, err := project.InspectApprovals(m.root)
+		if err != nil {
+			return nil, err
+		}
+		replace := slices.ContainsFunc(states, func(s project.SecretState) bool { return s.Name == b.Name })
+		sessionOnly := storage.value() == session
+		if !replace && !cli[e.ID] {
+			return nil, m.saveCredential(f, e, b, value.value(), sessionOnly, recovery)
+		}
+		title, action := "Save credential?", "Save and revoke CLI access"
+		lines := []string{"Saving revokes this environment's CLI access until you allow it again."}
+		if replace {
+			title, action = "Replace "+b.Name+"?", "Replace credential"
+			lines = append([]string{"The existing credential value will be replaced."}, lines...)
+		}
+		m.modal = (&choiceModal{title: title, lines: lines, back: f,
+			options: []choiceOption{{label: "Cancel, back to form"}, {label: action, destructive: true,
+				run: func(m *Model) tea.Cmd {
+					if err := m.saveCredential(f, e, b, value.value(), sessionOnly, recovery); err != nil {
+						f.err = sentence(err.Error())
+					}
+					return nil
+				}}}}).open()
 		return nil, nil
 	}
 	return f
+}
+
+func (m *Model) saveCredential(back *formModal, e project.Resource, b project.CredentialBinding, value string, sessionOnly, recovery bool) error {
+	err := m.credentials.Save(m.root, e.ID, b, value, sessionOnly)
+	if pe, ok := err.(*project.Error); !sessionOnly && ok && pe.Code == "credential_unavailable" {
+		m.modal = (&choiceModal{title: "Keychain unavailable", back: back,
+			lines: []string{"Nothing was saved.", "A session value is forgotten when you quit.", "To save it, unlock the keychain and retry from the form."},
+			options: []choiceOption{{label: "Keep " + b.Name + " for this session only",
+				run: func(m *Model) tea.Cmd {
+					if err := m.saveCredential(back, e, b, value, true, recovery); err != nil {
+						back.err = sentence(err.Error())
+					}
+					return nil
+				}}, {label: "Cancel, back to form"}}}).open()
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	m.sync()
+	if recovery {
+		m.credErr = m.credentials.Refresh(m.root)
+	}
+	m.modal = m.credentialList(e, recovery)
+	if sessionOnly {
+		m.ok("Keeping " + b.Name + " for this session only")
+	} else {
+		m.ok("Saved " + b.Name + " in the system keychain")
+	}
+	return nil
 }
 
 // recoveryView is shown while stored credentials cannot be read. It shows

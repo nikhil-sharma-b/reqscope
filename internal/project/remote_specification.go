@@ -58,6 +58,15 @@ func sourceURL(raw string) (string, error) {
 
 // ApproveSourceOrigin is an interactive-only boundary. Grants are local to this project.
 func ApproveSourceOrigin(root, raw string) error {
+	return changeSourceOriginApproval(root, raw, true)
+}
+
+// RevokeSourceOrigin removes a project's local import origin approval.
+func RevokeSourceOrigin(root, raw string) error {
+	return changeSourceOriginApproval(root, raw, false)
+}
+
+func changeSourceOriginApproval(root, raw string, approve bool) error {
 	origin, err := sourceURL(raw)
 	if err != nil {
 		return err
@@ -71,10 +80,17 @@ func ApproveSourceOrigin(root, raw string) error {
 		if err != nil {
 			return err
 		}
-		if a.SourceOrigins == nil {
-			a.SourceOrigins = map[string]bool{}
+		if approve == a.SourceOrigins[origin] {
+			return nil
 		}
-		a.SourceOrigins[origin] = true
+		if approve {
+			if a.SourceOrigins == nil {
+				a.SourceOrigins = map[string]bool{}
+			}
+			a.SourceOrigins[origin] = true
+		} else {
+			delete(a.SourceOrigins, origin)
+		}
 		return writeAccess(p, a)
 	})
 }

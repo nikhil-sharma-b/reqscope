@@ -75,16 +75,10 @@ func (em *environmentManager) listRows(m *Model) []environmentRow {
 		}
 		rows = append(rows, r)
 	}
-	if len(envs) > 0 {
-		rows = append(rows, environmentRow{label: "Origins and CLI access…", gap: true, open: func(m *Model) {
-			e, ok := m.envByID(m.data.activeEnv)
-			if !ok {
-				e = envs[0]
-			}
-			m.authorize(e)
-		}})
-	}
-	return append(rows, environmentRow{label: "New environment…", open: func(m *Model) { m.newEnvironment() }})
+	return append(rows,
+		environmentRow{label: "Origins and CLI access…", gap: true, open: (*Model).openAccessManager},
+		environmentRow{label: "New environment…", open: func(m *Model) { m.newEnvironment() }},
+	)
 }
 
 func (em *environmentManager) detailRows(m *Model, e project.Resource) []environmentRow {
@@ -168,7 +162,7 @@ func (em *environmentManager) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 		case actUseEnv:
 			m.useEnv(e)
 		case actAuthorize:
-			m.authorize(e)
+			m.authorize(e, nil)
 		case actCredentials:
 			m.modal = m.credentialList(e, false)
 		case actDeleteEnv:
