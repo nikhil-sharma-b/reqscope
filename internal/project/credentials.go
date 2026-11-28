@@ -51,8 +51,9 @@ type localCredential struct {
 	Session      bool                `json:"session"`
 }
 type SecretState struct {
-	Name       string `json:"name"`
-	Configured bool   `json:"configured"`
+	Name       string            `json:"name"`
+	Configured bool              `json:"configured"`
+	Binding    CredentialBinding `json:"-"`
 }
 
 // Credentials keeps session values and a process-lifetime redaction registry.
@@ -378,7 +379,7 @@ func (c *Credentials) Inspect(root, env string) ([]SecretState, error) {
 	result := []SecretState{}
 	for name, item := range items {
 		_, err := c.value(item)
-		result = append(result, SecretState{name, err == nil})
+		result = append(result, SecretState{Name: name, Configured: err == nil, Binding: item.CredentialBinding})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result, nil

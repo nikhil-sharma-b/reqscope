@@ -43,7 +43,7 @@ var scopeNames = map[scope]string{
 
 const (
 	actQuit, actHelp, actPalette, actEnvironment                     action = "quit", "help", "commands", "environment"
-	actTab1, actTab3, actTab4, actTab5                               action = "endpoints", "scenarios", "history", "environments"
+	actTab1, actTab3, actTab4                                        action = "endpoints", "scenarios", "history"
 	actUp, actDown, actTop, actBottom, actPageDown, actPageUp        action = "up", "down", "top", "bottom", "page-down", "page-up"
 	actFocus, actFilter, actOpen                                     action = "switch-pane", "filter", "open"
 	actNewRequest, actImport, actSchemas                             action = "new-request", "import", "schemas"
@@ -83,7 +83,6 @@ func actionTable() []actionDef {
 		{actTab1, "", "Go to endpoints", []string{"1"}, g, 0},
 		{actTab4, "", "Go to history", []string{"2"}, g, 0},
 		{actTab3, "", "Go to scenarios", []string{"3"}, g, 0},
-		{actTab5, "", "Go to environments", nil, g, 0},
 
 		{actUp, "", "Move up", []string{"k", "up"}, n, 0},
 		{actDown, "", "Move down", []string{"j", "down"}, n, 0},
@@ -171,7 +170,7 @@ var contexts = map[string][]scope{
 	"saved":        {scopeSaved, scopeBrowse, scopeNav, scopeGlobal},
 	"scenarios":    {scopeScenarios, scopeBrowse, scopeNav, scopeGlobal},
 	"history":      {scopeHistory, scopeBrowse, scopeNav, scopeGlobal},
-	"environments": {scopeEnvs, scopeBrowse, scopeNav, scopeGlobal},
+	"environments": {scopeEnvs, scopeNav, scopeGlobal},
 	"form":         {scopeForm, scopeRequest, scopeNav, scopeGlobal},
 	"response":     {scopeResponse, scopeRequest, scopeNav, scopeGlobal},
 	"contract":     {scopeContract, scopeNav, scopeGlobal},

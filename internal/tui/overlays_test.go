@@ -147,7 +147,7 @@ func TestEnvironmentPickerSwitchesAndUpdatesTheHeader(t *testing.T) {
 	press(m, "e")
 	moveTo(t, m, "Manage environments…")
 	press(m, "enter")
-	wantScreen(t, m, "3 environments")
+	wantScreen(t, m, "Environments", "New environment…")
 }
 
 // wantCentred checks there is as much room above the overlay as below it,

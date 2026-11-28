@@ -36,12 +36,11 @@ const (
 	endpointsTab tabID = iota
 	scenariosTab
 	historyTab
-	envTab
 	tabCount
 )
 
-var tabNames = [tabCount]string{"Endpoints", "Scenarios", "History", "Environments"}
-var tabContexts = [tabCount]string{"endpoints", "scenarios", "history", "environments"}
+var tabNames = [tabCount]string{"Endpoints", "Scenarios", "History"}
+var tabContexts = [tabCount]string{"endpoints", "scenarios", "history"}
 
 type flashKind int
 
@@ -96,9 +95,11 @@ type Model struct {
 	// shows only what cannot contain a secret until the person recovers.
 	credErr error
 
-	screen screen
-	tab    tabID
-	lists  [tabCount]listState
+	screen         screen
+	tab            tabID
+	lists          [tabCount]listState
+	envs           *environmentManager
+	recoveryCursor int
 
 	schemas     bool
 	epCache     endpointCache
@@ -375,6 +376,9 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 	if m.credErr != nil {
 		return m.recoveryKey(msg)
 	}
+	if m.envs != nil {
+		return m.envs.update(m, msg)
+	}
 	// A field being typed in takes Esc before a running request does.
 	if handled, cmd := m.inputKey(msg); handled {
 		return cmd
@@ -397,6 +401,9 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 
 // context names the screen in front of the person, which picks the live keys.
 func (m *Model) context() string {
+	if m.envs != nil {
+		return "environments"
+	}
 	if m.screen == contractScreen && m.contractPage() != nil {
 		return "contract"
 	}
@@ -473,6 +480,9 @@ func (m *Model) paste(text string) {
 		p.paste(text)
 		return
 	}
+	if m.envs != nil {
+		return
+	}
 	if p, ok := m.launch.(interface{ paste(string) }); ok && m.modal == nil {
 		p.paste(text)
 		return
@@ -494,8 +504,8 @@ func (m *Model) do(id action) tea.Cmd {
 		m.modal = m.actionsMenu()
 	case actEnvironment:
 		m.modal = m.envPicker("")
-	case actTab1, actTab3, actTab4, actTab5:
-		m.switchTab(map[action]tabID{actTab1: endpointsTab, actTab3: scenariosTab, actTab4: historyTab, actTab5: envTab}[id])
+	case actTab1, actTab3, actTab4:
+		m.switchTab(map[action]tabID{actTab1: endpointsTab, actTab3: scenariosTab, actTab4: historyTab}[id])
 	case actFocus:
 		m.focusPane(!m.rightFocused())
 	case actUp, actDown, actTop, actBottom, actPageDown, actPageUp:
@@ -523,7 +533,7 @@ func (m *Model) do(id action) tea.Cmd {
 		}
 		m.say("Nothing is running")
 	default:
-		for _, handler := range []func(action) (bool, tea.Cmd){m.contractAction, m.endpointAction, m.caseAction, m.scenarioAction, m.historyAction, m.envAction, m.requestAction} {
+		for _, handler := range []func(action) (bool, tea.Cmd){m.contractAction, m.endpointAction, m.caseAction, m.scenarioAction, m.historyAction, m.requestAction} {
 			if handled, cmd := handler(id); handled {
 				return cmd
 			}
@@ -554,8 +564,11 @@ func (m *Model) cancelBusy() tea.Cmd {
 // the screen where it applies.
 func (m *Model) runCommand(id action) tea.Cmd {
 	d := m.keys.def(id)
+	if d.scopes[0] != scopeGlobal && d.scopes[0] != scopeCommand {
+		m.envs = nil
+	}
 	// Saved requests live under their endpoints, on Endpoints.
-	tabs := map[scope]tabID{scopeEndpoints: endpointsTab, scopeSaved: endpointsTab, scopeScenarios: scenariosTab, scopeHistory: historyTab, scopeEnvs: envTab}
+	tabs := map[scope]tabID{scopeEndpoints: endpointsTab, scopeSaved: endpointsTab, scopeScenarios: scenariosTab, scopeHistory: historyTab}
 	here := contexts[m.context()]
 	for _, s := range d.scopes {
 		if slicesContains(here, s) {
@@ -563,7 +576,7 @@ func (m *Model) runCommand(id action) tea.Cmd {
 		}
 	}
 	switch s := d.scopes[0]; s {
-	case scopeEndpoints, scopeSaved, scopeScenarios, scopeHistory, scopeEnvs:
+	case scopeEndpoints, scopeSaved, scopeScenarios, scopeHistory:
 		m.switchTab(tabs[s])
 	case scopeRequest, scopeForm, scopeResponse:
 		if m.req == nil {
@@ -588,6 +601,7 @@ func slicesContains(list []scope, s scope) bool {
 }
 
 func (m *Model) switchTab(t tabID) {
+	m.envs = nil
 	m.screen = browseScreen
 	m.contract = nil
 	m.tab = t
@@ -645,7 +659,7 @@ func (m *Model) View() tea.View {
 	default:
 		lines = m.workspaceView(width, height)
 	}
-	if c, ok := m.modal.(*choiceModal); m.modal != nil && (!m.tooSmall() || ok && c.quitting()) {
+	if c, ok := m.modal.(*choiceModal); m.modal != nil && m.environmentForm() == nil && (!m.tooSmall() || ok && c.quitting()) {
 		lines = m.overlay(lines, width, height)
 	}
 	content := toASCII(m.credentials.Sanitize(strings.Join(lines, "\n")))
@@ -663,6 +677,9 @@ func (m *Model) View() tea.View {
 // workspaceView is the shell: the header on rows 1–2, the place's panes,
 // and the hint bar on the last row.
 func (m *Model) workspaceView(width, height int) []string {
+	if m.envs != nil {
+		return m.environmentView(width, height)
+	}
 	bodyHeight := height - 3
 	var body []string
 	if m.screen == requestScreen && m.req != nil {
@@ -677,9 +694,7 @@ func (m *Model) workspaceView(width, height int) []string {
 	return append(lines, m.hintBar(width))
 }
 
-// places are the three a project is organised into, in key order. Saved
-// requests sit under their endpoints; environments are reached from the
-// command menu.
+// places are the three a project is organised into, in key order.
 var places = []tabID{endpointsTab, historyTab, scenariosTab}
 
 // header names the project and the places, and says where a request will go:
@@ -1026,7 +1041,7 @@ func (m *Model) openLabel() string {
 	if m.importFirst() {
 		return "import a spec"
 	}
-	return [tabCount]string{"open request", "edit", "open run", "edit"}[m.tab]
+	return [tabCount]string{"open request", "edit", "open run"}[m.tab]
 }
 
 // browseHints are the states of a list whose hints are not the scope's
@@ -1084,7 +1099,7 @@ func (m *Model) hintApplies(id action) bool {
 	switch id {
 	case actOpen, actContract, actRunCase, actEditCase, actDuplicateCase, actDeleteCase,
 		actRunScenario, actCheckScenario, actApproveLogins, actDeleteScenario,
-		actPin, actCompare, actDeleteRun, actUseEnv, actCredentials, actAuthorize, actDeleteEnv:
+		actPin, actCompare, actDeleteRun:
 		return !empty
 	case actSchemas:
 		return len(m.data.specs) > 0

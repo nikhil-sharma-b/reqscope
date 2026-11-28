@@ -81,7 +81,7 @@ func (m *Model) source() source {
 	case historyTab:
 		return m.historySource()
 	}
-	return m.envSource()
+	return source{header: noHeaders}
 }
 
 func (m *Model) listLen() int { return m.source().n }
@@ -252,7 +252,7 @@ func plural(n int, one, many string) string {
 }
 
 func (m *Model) listNoun(n int) string {
-	nouns := [tabCount][2]string{{"endpoint", "endpoints"}, {"scenario", "scenarios"}, {"run", "runs"}, {"environment", "environments"}}
+	nouns := [tabCount][2]string{{"endpoint", "endpoints"}, {"scenario", "scenarios"}, {"run", "runs"}}
 	noun := nouns[m.tab]
 	if m.tab == endpointsTab && m.schemas {
 		noun = [2]string{"schema", "schemas"}
@@ -884,53 +884,6 @@ func (m *Model) scenarioName(id string) string {
 	return id
 }
 
-func (m *Model) filteredEnvs() []project.Resource {
-	q := m.lists[envTab].query()
-	var out []project.Resource
-	for _, e := range m.environments() {
-		if matches(q, e.Name, e.Classification) {
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
-func (m *Model) envSource() source {
-	items := m.filteredEnvs()
-	nameWidth := 0
-	for _, e := range items {
-		nameWidth = max(nameWidth, ansi.StringWidth(e.Name))
-	}
-	src := source{n: len(items), header: noHeaders}
-	src.render = func(i, width int, selected bool) string {
-		e := items[i]
-		mark := sp("  ", quiet)
-		if e.ID == m.data.activeEnv {
-			mark = sp("● ", okStyle)
-		}
-		name := sp(pad(e.Name, nameWidth), bold)
-		if e.Classification == "production" {
-			name.style = delStyle
-		}
-		set := 0
-		for _, u := range e.BaseURLs {
-			if u != "" {
-				set++
-			}
-		}
-		urls := sp("no base URL", warnStyle)
-		if set > 0 {
-			urls = sp(fmt.Sprintf("%d base URL%s", set, plural(set, "", "s")), quiet)
-		}
-		return row([]span{mark, name, plain("  "), urls}, width, selected)
-	}
-	src.empty = m.noMatch()
-	if len(m.data.snapshot.Environments) == 0 {
-		src.empty = []string{"No environments.", "", hint(m.keyName(actNewEnv), "create one")}
-	}
-	return src
-}
-
 func (m *Model) selectedScenario() (project.ScenarioResource, bool) {
 	items := m.filteredScenarios()
 	if len(items) == 0 {
@@ -945,14 +898,6 @@ func (m *Model) selectedRun() (project.Run, bool) {
 		return project.Run{}, false
 	}
 	return items[min(m.lists[historyTab].cursor, len(items)-1)], true
-}
-
-func (m *Model) selectedEnv() (project.Resource, bool) {
-	items := m.filteredEnvs()
-	if len(items) == 0 {
-		return project.Resource{}, false
-	}
-	return items[min(m.lists[envTab].cursor, len(items)-1)], true
 }
 
 func (m *Model) selectedSchema() (schemaRow, bool) {

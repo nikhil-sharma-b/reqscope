@@ -23,7 +23,6 @@ const (
 // goToNames are the Go to rows, named for where they go.
 var goToNames = map[action]string{
 	actTab1: tabNames[endpointsTab], actTab4: tabNames[historyTab], actTab3: tabNames[scenariosTab],
-	actTab5: tabNames[envTab],
 }
 
 // command is one row of the command menu.
@@ -42,6 +41,9 @@ func (m *Model) commands() []command {
 	for _, d := range m.keys.defs {
 		switch d.id {
 		case actPalette, actUp, actDown, actTop, actBottom, actPageUp, actPageDown, actFocus:
+			continue
+		}
+		if slicesContains(d.scopes, scopeEnvs) {
 			continue
 		}
 		c := command{id: d.id, label: d.desc}
@@ -291,8 +293,8 @@ func (m *Model) envPicker(note string) modal {
 		}
 		c.options = append(c.options, o)
 	}
-	c.options = append(c.options, choiceOption{label: "Manage environments…", description: "Variables, credentials, origins and CLI access", gap: len(envs) > 0,
-		run: func(m *Model) tea.Cmd { m.switchTab(envTab); return nil }})
+	c.options = append(c.options, choiceOption{label: manageEnvironmentsLabel, description: "Variables, credentials, origins and CLI access", gap: len(envs) > 0,
+		run: func(m *Model) tea.Cmd { m.openEnvironmentManager(); return nil }})
 	c.open()
 	c.cursor = current
 	return c

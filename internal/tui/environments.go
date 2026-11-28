@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -10,45 +12,149 @@ import (
 	"github.com/nikhil-sharma-b/reqscope/internal/project"
 )
 
-func (m *Model) envAction(id action) (bool, tea.Cmd) {
-	switch id {
-	case actNewEnv:
-		e := project.Resource{Environment: project.Environment{ID: uuid.NewString(), Name: "", Classification: "nonproduction", BaseURLs: map[string]string{}, Variables: map[string]string{}}}
-		m.editEnv(e, true)
-		return true, nil
-	case actUseEnv, actDeleteEnv, actAuthorize, actCredentials:
-	default:
-		return false, nil
+func (m *Model) deleteEnvironment(e project.Resource) {
+	bases, vars := len(nonEmpty(e.BaseURLs)), len(e.Variables)
+	lines := []string{
+		"This removes the environment from the project:",
+		fmt.Sprintf("  %d base URL%s and %d variable%s", bases, plural(bases, "", "s"), vars, plural(vars, "", "s")),
+		"CLI access is revoked.",
+		"Stored credentials stay on this machine.",
 	}
-	e, ok := m.selectedEnv()
-	if !ok {
-		m.say("No environment selected")
-		return true, nil
+	if m.data.activeEnv == e.ID {
+		lines = append(lines, "It is in use. Choose an environment before sending again.")
 	}
-	switch id {
-	case actUseEnv:
-		m.useEnv(e)
-	case actDeleteEnv:
-		m.modal = &confirmModal{title: "Delete " + e.Name + "?", yes: "delete", danger: true,
-			lines: []string{"The environment is removed from the project.", quiet.Render("Its stored credentials stay on this machine; CLI access to it is revoked.")},
-			onYes: func(m *Model) tea.Cmd {
+	m.modal = (&choiceModal{title: "Delete " + e.Name + "?", lines: lines, options: []choiceOption{
+		{label: "Keep " + e.Name},
+		{label: "Delete " + e.Name, destructive: true, danger: true, consequence: "can't be undone",
+			run: func(m *Model) tea.Cmd {
 				if _, err := project.DeleteEnvironment(m.root, e.ID, e.Revision, false); err != nil {
 					m.fail(err)
 					return nil
 				}
+				m.envs.envID = ""
 				if m.data.activeEnv == e.ID {
 					m.data.activeEnv = ""
 				}
 				m.sync()
 				m.ok("Deleted " + e.Name)
 				return nil
-			}}
-	case actAuthorize:
-		m.authorize(e)
-	case actCredentials:
-		m.modal = m.credentialList(e, false)
+			}},
+	}}).open()
+}
+
+func (m *Model) newEnvironment() {
+	copyFrom := &formField{label: "Copy from", choices: []string{""}, names: []string{"None"}, cycle: true}
+	for _, e := range m.environments() {
+		copyFrom.choices = append(copyFrom.choices, e.ID)
+		copyFrom.names = append(copyFrom.names, e.Name+" (variables only)")
 	}
-	return true, nil
+	module := m.headerModule(project.Resource{})
+	if module == "" {
+		module = "api"
+	}
+	f := &formModal{title: "New environment", fullScreen: true, label: "create",
+		note: []string{"New environments are not production. Credentials are never copied."},
+		fields: []*formField{
+			{label: "Name", input: newInput("", "qa")},
+			{label: "Base URL", input: newInput("", "https://…")},
+			copyFrom,
+		},
+		submit: func(m *Model, f *formModal) (tea.Cmd, error) {
+			e := project.Environment{ID: uuid.NewString(), Name: strings.TrimSpace(f.fields[0].value()),
+				Classification: "nonproduction", BaseURLs: map[string]string{}, Variables: map[string]string{}}
+			if url := strings.TrimSpace(f.fields[1].value()); url != "" {
+				e.BaseURLs[module] = url
+			}
+			if id := copyFrom.value(); id != "" {
+				source, ok := m.envByID(id)
+				if !ok {
+					return nil, project.Fail("not_found", "the environment chosen to copy no longer exists")
+				}
+				maps.Copy(e.Variables, source.Variables)
+			}
+			if err := project.SaveEnvironment(m.root, e, "", false, false); err != nil {
+				return nil, err
+			}
+			m.envs.envID = ""
+			m.sync()
+			m.envs.selectEnvironment(m, e.ID)
+			m.ok("Created " + e.Name)
+			return nil, nil
+		},
+	}
+	m.modal = f
+}
+
+func (m *Model) variableForm(e project.Resource, name string, isNew bool) *formModal {
+	title := "Rename variable in " + e.Name
+	note := []string{"Names are unique per environment. Requests use {{name}} to fill in the value."}
+	if isNew {
+		title = "Add variable in " + e.Name
+	} else if m.envs != nil {
+		note = append(note, "Renaming does not update references to {{"+name+"}}.")
+	}
+	initialValue := e.Variables[name]
+	if isNew && name == "" {
+		initialValue = ""
+	}
+	nameField := &formField{label: "Name", input: newInput(name, "name")}
+	return &formModal{title: title, fullScreen: m.envs != nil,
+		note:   note,
+		fields: []*formField{nameField, {label: "Value", input: newInput(initialValue, "")}},
+		submit: func(m *Model, f *formModal) (tea.Cmd, error) {
+			key := strings.TrimSpace(nameField.value())
+			f.errAt = nil
+			_, exists := e.Variables[key]
+			switch {
+			case key == "":
+				f.errAt, f.cursor = nameField, 0
+				return nil, project.Fail("invalid_input", "enter a variable name")
+			case exists && (isNew || key != name):
+				f.errAt, f.cursor = nameField, 0
+				return nil, project.Fail("invalid_input", "already used in %s", e.Name)
+			}
+			next := e.Environment
+			next.Variables = maps.Clone(e.Variables)
+			if !isNew {
+				delete(next.Variables, name)
+			}
+			next.Variables[key] = f.fields[1].value()
+			if err := project.SaveEnvironment(m.root, next, e.Revision, false, false); err != nil {
+				return nil, err
+			}
+			m.sync()
+			if m.envs != nil {
+				for i, n := range sortedKeys(next.Variables) {
+					if n == key {
+						m.envs.editCursor = i
+						break
+					}
+				}
+			}
+			m.ok("Saved " + e.Name)
+			return nil, nil
+		},
+	}
+}
+
+func (m *Model) deleteVariable(e project.Resource, name string) {
+	m.modal = (&choiceModal{title: "Delete " + name + "?", lines: []string{
+		"Requests in " + e.Name + " will no longer get {{" + name + "}} from this environment.",
+	}, options: []choiceOption{
+		{label: "Keep " + name},
+		{label: "Delete " + name, destructive: true, danger: true, run: func(m *Model) tea.Cmd {
+			next := e.Environment
+			next.Variables = maps.Clone(e.Variables)
+			delete(next.Variables, name)
+			if err := project.SaveEnvironment(m.root, next, e.Revision, false, false); err != nil {
+				m.fail(err)
+				return nil
+			}
+			m.sync()
+			m.ok("Deleted " + name)
+			return nil
+		}},
+	}}).open()
 }
 
 func (m *Model) useEnv(e project.Resource) {
@@ -100,12 +206,10 @@ func (m *Model) authorize(e project.Resource) {
 	}}
 }
 
-// envEditor edits an environment in place: its name, whether it is
-// production, a base URL per API, and variables.
+// envEditor edits the name, classification and base URLs together.
 type envEditor struct {
 	original project.Resource
 	env      project.Environment
-	isNew    bool
 	cursor   int
 	editing  *textInput
 	editKey  string
@@ -113,39 +217,15 @@ type envEditor struct {
 	offset   int
 }
 
-func (m *Model) editEnv(e project.Resource, isNew bool) {
+func (m *Model) editEnv(e project.Resource) {
 	working := e.Environment
-	working.BaseURLs = map[string]string{}
-	for k, v := range e.BaseURLs {
-		working.BaseURLs[k] = v
-	}
-	working.Variables = map[string]string{}
-	for k, v := range e.Variables {
-		working.Variables[k] = v
-	}
-	ed := &envEditor{original: e, env: working, isNew: isNew}
-	if isNew {
-		ed.editing, ed.editKey = newInput("", "staging, qa, local…"), "name"
-	}
-	m.modal = ed
+	working.BaseURLs = maps.Clone(e.BaseURLs)
+	m.modal = &envEditor{original: e, env: working}
 }
 
 func (ed *envEditor) changed() bool {
 	a, b := ed.original.Environment, ed.env
-	if a.Name != b.Name || a.Classification != b.Classification || len(a.BaseURLs) != len(nonEmpty(b.BaseURLs)) || len(a.Variables) != len(b.Variables) {
-		return true
-	}
-	for k, v := range a.BaseURLs {
-		if b.BaseURLs[k] != v {
-			return true
-		}
-	}
-	for k, v := range a.Variables {
-		if b.Variables[k] != v {
-			return true
-		}
-	}
-	return false
+	return a.Name != b.Name || a.Classification != b.Classification || !maps.Equal(a.BaseURLs, b.BaseURLs)
 }
 
 func nonEmpty(in map[string]string) map[string]string {
@@ -171,10 +251,6 @@ func (ed *envEditor) rows(m *Model) []formRow {
 		rows = append(rows, formRow{key: "base:" + id, section: "Base URLs", label: m.moduleName(id), value: ed.env.BaseURLs[id], ghost: "not set", kind: rowValue})
 	}
 	rows = append(rows, formRow{key: "add:base", section: "Base URLs", label: "+ add", kind: rowAdd})
-	for _, name := range sortedKeys(ed.env.Variables) {
-		rows = append(rows, formRow{key: "var:" + name, section: "Variables", label: name, value: ed.env.Variables[name], kind: rowValue})
-	}
-	rows = append(rows, formRow{key: "add:var", section: "Variables", label: "+ add", kind: rowAdd})
 	return rows
 }
 
@@ -226,8 +302,6 @@ func (ed *envEditor) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 		switch current.key {
 		case "add:base":
 			placeholder = "api=https://api.example.com"
-		case "add:var":
-			placeholder = "name=value"
 		}
 		if strings.HasPrefix(current.key, "base:") {
 			placeholder = "https://…"
@@ -237,28 +311,17 @@ func (ed *envEditor) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 			ed.editing.set("")
 		}
 	case "a":
-		target := "add:var"
-		if current.section == "Base URLs" {
-			target = "add:base"
-		}
-		for i, r := range rows {
-			if r.key == target {
-				ed.cursor = i
-				ed.editing, ed.editKey = newInput("", map[string]string{"add:var": "name=value", "add:base": "api=https://api.example.com"}[target]), target
-			}
-		}
+		ed.cursor = len(rows) - 1
+		ed.editing, ed.editKey = newInput("", "api=https://api.example.com"), "add:base"
 	case "d":
 		kind, name, _ := strings.Cut(current.key, ":")
-		switch kind {
-		case "base":
+		if kind == "base" {
 			delete(ed.env.BaseURLs, name)
-		case "var":
-			delete(ed.env.Variables, name)
 		}
 	case "ctrl+s":
 		return ed.save(m)
 	case "esc":
-		if ed.changed() || ed.isNew {
+		if ed.changed() {
 			m.modal = &confirmModal{title: "Discard changes?", yes: "discard", lines: []string{"Your changes to this environment are not saved."},
 				onNo: func(m *Model) tea.Cmd { m.modal = ed; return nil }}
 			return nil
@@ -275,24 +338,19 @@ func (ed *envEditor) commit(m *Model, key, value string) {
 		ed.env.Name = strings.TrimSpace(value)
 	case "base":
 		ed.env.BaseURLs[name] = strings.TrimSpace(value)
-	case "var":
-		ed.env.Variables[name] = value
 	case "add":
 		k, v := splitPair(value, "=")
 		if k == "" {
 			return
 		}
-		if name == "base" {
-			// A module's display name maps back to its ID.
-			for id, title := range m.data.modules {
-				if title == k {
-					k = id
-				}
+		// A module's display name maps back to its ID.
+		for id, title := range m.data.modules {
+			if title == k {
+				k = id
+				break
 			}
-			ed.env.BaseURLs[k] = v
-		} else {
-			ed.env.Variables[k] = v
 		}
+		ed.env.BaseURLs[k] = v
 	}
 }
 
@@ -304,6 +362,7 @@ func (ed *envEditor) save(m *Model) tea.Cmd {
 		return nil
 	}
 	revision := ed.original.Revision
+	lower := ed.original.Classification == "production" && e.Classification != "production"
 	finish := func(m *Model, lower bool) tea.Cmd {
 		if err := project.SaveEnvironment(m.root, e, revision, false, lower); err != nil {
 			ed.err = sentence(err.Error())
@@ -315,15 +374,36 @@ func (ed *envEditor) save(m *Model) tea.Cmd {
 		m.ok("Saved " + e.Name)
 		return nil
 	}
-	if err := project.SaveEnvironment(m.root, e, revision, true, false); err != nil {
-		if pe, ok := err.(*project.Error); ok && pe.Code == "access_denied" {
-			m.modal = &confirmModal{title: "Stop treating " + e.Name + " as production?", yes: "confirm", danger: true,
-				lines: []string{"Requests will no longer ask before sending.", quiet.Render("Its CLI access approval is removed.")},
-				onYes: func(m *Model) tea.Cmd { return finish(m, true) },
-				onNo:  func(m *Model) tea.Cmd { m.modal = ed; return nil }}
-			return nil
-		}
+	if err := project.SaveEnvironment(m.root, e, revision, true, lower); err != nil {
 		ed.err = sentence(err.Error())
+		return nil
+	}
+	if lower {
+		m.modal = (&choiceModal{title: "Stop treating " + e.Name + " as production?", back: ed,
+			lines: []string{"Requests will no longer ask before sending to production. Its CLI access approval is removed."},
+			options: []choiceOption{
+				{label: "Keep as production", run: func(*Model) tea.Cmd {
+					ed.env.Classification = ed.original.Classification
+					return nil
+				}},
+				{label: "Mark as not production", destructive: true, consequence: "removes production protection",
+					run: func(m *Model) tea.Cmd { return finish(m, true) }},
+			},
+		}).open()
+		return nil
+	}
+	if ed.original.Classification != "production" && e.Classification == "production" {
+		m.modal = (&choiceModal{title: "▲ Mark " + e.Name + " as production?", back: ed,
+			lines: []string{"Every send to " + e.Name + " will ask you to confirm, and CLI runs will need --confirm."},
+			options: []choiceOption{
+				{label: "Keep as not production", run: func(*Model) tea.Cmd {
+					ed.env.Classification = ed.original.Classification
+					return nil
+				}},
+				{label: "Mark as production", destructive: true, danger: true, consequence: "sends ask first",
+					run: func(m *Model) tea.Cmd { return finish(m, false) }},
+			},
+		}).open()
 		return nil
 	}
 	return finish(m, false)
@@ -397,9 +477,6 @@ func (ed *envEditor) content(m *Model, width, height int) (string, []string, []s
 	ed.offset = max(0, min(ed.offset, len(lines)-height))
 	lines = lines[ed.offset:]
 	title := "Edit " + ed.original.Name
-	if ed.isNew {
-		title = "New environment"
-	}
 	hints := []string{hint("enter", "edit"), hint("a", "add"), hint("d", "remove"), hint("ctrl+s", "save"), hint("esc", "close")}
 	if ed.editing != nil {
 		hints = []string{hint("enter", "done"), hint("esc", "cancel edit")}
@@ -421,6 +498,9 @@ type credentialList struct {
 
 func (m *Model) credentialList(e project.Resource, recovery bool) modal {
 	states, err := m.credentials.Inspect(m.root, e.ID)
+	if m.envs != nil && m.envs.envID == e.ID && !recovery {
+		m.envs.credentials = states
+	}
 	c := &credentialList{env: e, states: states, recovery: recovery}
 	if err != nil {
 		c.err = sentence(err.Error())
@@ -573,18 +653,17 @@ func (m *Model) recoveryView(width, height int) []string {
 		" " + bold.Render("Environments"),
 	}
 	envs := m.data.snapshot.Environments
-	l := &m.lists[envTab]
-	l.cursor = max(0, min(l.cursor, len(envs)-1))
+	m.recoveryCursor = max(0, min(m.recoveryCursor, len(envs)-1))
 	for i, e := range envs {
 		mark := "  "
 		if e.ID == m.data.activeEnv {
 			mark = "● "
 		}
 		gutter := " "
-		if i == l.cursor {
+		if i == m.recoveryCursor {
 			gutter = accent.Render("▌")
 		}
-		lines = append(lines, gutter+row([]span{plain(mark + e.ID)}, width-1, i == l.cursor))
+		lines = append(lines, gutter+row([]span{plain(mark + e.ID)}, width-1, i == m.recoveryCursor))
 	}
 	active := "none"
 	if m.data.activeEnv != "" {
@@ -597,21 +676,22 @@ func (m *Model) recoveryView(width, height int) []string {
 
 func (m *Model) recoveryKey(msg tea.KeyPressMsg) tea.Cmd {
 	envs := m.data.snapshot.Environments
-	l := &m.lists[envTab]
+	cursor := &m.recoveryCursor
+	*cursor = max(0, min(*cursor, len(envs)-1))
 	switch msg.String() {
 	case "q":
 		return tea.Quit
 	case "j", "down":
-		l.cursor = min(l.cursor+1, max(0, len(envs)-1))
+		*cursor = min(*cursor+1, max(0, len(envs)-1))
 	case "k", "up":
-		l.cursor = max(0, l.cursor-1)
+		*cursor = max(0, *cursor-1)
 	case "g":
-		l.cursor = 0
+		*cursor = 0
 	case "G":
-		l.cursor = max(0, len(envs)-1)
+		*cursor = max(0, len(envs)-1)
 	case "u", "enter":
 		if len(envs) > 0 {
-			e := envs[l.cursor]
+			e := envs[*cursor]
 			if err := project.SelectEnvironment(m.root, e.ID); err != nil {
 				m.fail(err)
 				return nil
@@ -620,7 +700,7 @@ func (m *Model) recoveryKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	case "c":
 		if len(envs) > 0 {
-			m.modal = m.credentialList(envs[l.cursor], true)
+			m.modal = m.credentialList(envs[*cursor], true)
 		}
 	case "r":
 		m.credErr = m.credentials.Refresh(m.root)

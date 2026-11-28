@@ -448,6 +448,7 @@ type formField struct {
 	names   []string
 	choice  int
 	note    string
+	cycle   bool // show only the selected value for long choice lists
 }
 
 func (f *formField) value() string {
@@ -458,15 +459,17 @@ func (f *formField) value() string {
 }
 
 type formModal struct {
-	title  string
-	note   []string
-	fields []*formField
-	cursor int
-	err    string
-	submit func(m *Model, f *formModal) (tea.Cmd, error)
-	cancel func(m *Model) tea.Cmd
-	label  string
-	extra  []extraKey
+	title      string
+	fullScreen bool
+	note       []string
+	fields     []*formField
+	cursor     int
+	err        string
+	errAt      *formField
+	submit     func(m *Model, f *formModal) (tea.Cmd, error)
+	cancel     func(m *Model) tea.Cmd
+	label      string
+	extra      []extraKey
 }
 
 func (f *formModal) preferredWidth() int { return 76 }
@@ -548,6 +551,9 @@ func (f *formModal) content(m *Model, width, height int) (string, []string, []st
 		if field.choices != nil {
 			var parts []string
 			for j, c := range field.choices {
+				if field.cycle && j != field.choice {
+					continue
+				}
 				name := c
 				if field.names != nil {
 					name = field.names[j]
@@ -565,12 +571,17 @@ func (f *formModal) content(m *Model, width, height int) (string, []string, []st
 		} else {
 			value = field.input.view(width-labelWidth-2, focused)
 		}
-		body = append(body, label+"  "+value)
+		body = append(body, clip(label+"  "+value, width))
+		if f.err != "" && f.errAt == field {
+			for _, line := range wrap(f.err, width-labelWidth-4) {
+				body = append(body, strings.Repeat(" ", labelWidth+2)+badStyle.Render("✕ "+line))
+			}
+		}
 		if focused && field.note != "" {
 			body = append(body, strings.Repeat(" ", labelWidth+2)+quiet.Render(clip(field.note, width-labelWidth-2)))
 		}
 	}
-	if f.err != "" {
+	if f.err != "" && f.errAt == nil {
 		body = append(body, "")
 		for _, line := range wrap(f.err, width) {
 			body = append(body, badStyle.Render("✕ "+line))

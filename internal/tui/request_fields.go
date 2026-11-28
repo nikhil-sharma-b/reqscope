@@ -458,7 +458,7 @@ func (m *Model) destination(d *draft) (string, bool) {
 			if module == "" {
 				return "Choose an API below, or type a full URL", false
 			}
-			return "No base URL for " + m.moduleName(module) + " in " + e.Name + ". Add one in Environments (" + m.keyName(actTab5) + ").", false
+			return "No base URL for " + m.moduleName(module) + " in " + e.Name + ". Add it via " + m.keyName(actEnvironment) + " → " + manageEnvironmentsLabel, false
 		}
 		target = strings.TrimRight(expand(base), "/") + "/" + strings.TrimLeft(target, "/")
 	}

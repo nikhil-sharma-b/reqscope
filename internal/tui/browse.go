@@ -118,10 +118,6 @@ func (m *Model) previewLines(width int) []string {
 		if r, ok := m.selectedRun(); ok {
 			return m.runPreview(r, width)
 		}
-	case envTab:
-		if e, ok := m.selectedEnv(); ok {
-			return m.envPreview(e, width)
-		}
 	}
 	return nil
 }
@@ -617,49 +613,6 @@ func (m *Model) envName(id string) string {
 	return id
 }
 
-func (m *Model) envPreview(e project.Resource, width int) []string {
-	title := bold.Render(e.Name)
-	if e.Classification == "production" {
-		title = delStyle.Render(e.Name) + quiet.Render("  production: every send asks first")
-	}
-	lines := []string{title}
-	if e.ID == m.data.activeEnv {
-		lines = append(lines, okStyle.Render("● requests go here"))
-	} else {
-		lines = append(lines, quiet.Render("Not in use. Press ")+accentBold.Render(m.keyName(actUseEnv))+quiet.Render(" to send requests here."))
-	}
-	lines = append(lines, "", section("Base URLs"))
-	modules := m.envModules(e.Environment)
-	if len(modules) == 0 {
-		lines = append(lines, quiet.Render("None yet. Press enter to add one."))
-	}
-	nameWidth := 0
-	for _, id := range modules {
-		nameWidth = max(nameWidth, ansi.StringWidth(m.moduleName(id)))
-	}
-	nameWidth = min(nameWidth, 24)
-	for _, id := range modules {
-		value := e.BaseURLs[id]
-		cell := sp(value, lipglossPlain)
-		if value == "" {
-			cell = sp("not set", warnStyle)
-		}
-		lines = append(lines, row([]span{plain("  " + pad(m.moduleName(id), nameWidth) + "  "), cell}, width, false))
-	}
-	if len(e.Variables) > 0 {
-		lines = append(lines, "", section("Variables"))
-		names := make([]string, 0, len(e.Variables))
-		for name := range e.Variables {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			lines = append(lines, clip("  "+name+quiet.Render(" = ")+e.Variables[name], width))
-		}
-	}
-	return lines
-}
-
 // envModules lists every API the environment should have a base URL for:
 // the imported ones first, then any others it names.
 func (m *Model) envModules(e project.Environment) []string {
@@ -707,10 +660,6 @@ func (m *Model) openSelection() tea.Cmd {
 	case historyTab:
 		if r, ok := m.selectedRun(); ok {
 			m.viewRun(r)
-		}
-	case envTab:
-		if e, ok := m.selectedEnv(); ok {
-			m.editEnv(e, false)
 		}
 	}
 	return nil
@@ -969,7 +918,7 @@ func (m *Model) confirmImport(preview project.Specification, location string, ca
 		m.screen, m.tab, m.schemas = browseScreen, endpointsTab, false
 		m.lists[endpointsTab] = listState{}
 		m.skipHeader(1)
-		m.ok(fmt.Sprintf("Imported %d endpoint%s. Set a base URL for this API in Environments (%s).", len(preview.Endpoints), plural(len(preview.Endpoints), "", "s"), m.keyName(actTab5)))
+		m.ok(fmt.Sprintf("Imported %d endpoint%s. Set a base URL via %s → %s", len(preview.Endpoints), plural(len(preview.Endpoints), "", "s"), m.keyName(actEnvironment), manageEnvironmentsLabel))
 		return nil
 	}
 }

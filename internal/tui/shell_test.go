@@ -60,16 +60,6 @@ func TestHeaderNamesProjectPlacesAndDestination(t *testing.T) {
 	if m.tab != scenariosTab {
 		t.Fatalf("3 went to %v", m.tab)
 	}
-	// Environments are reached from the command menu; saved requests sit
-	// under their endpoints.
-	keyPress(m, ":")
-	for _, r := range "environments" {
-		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
-	}
-	keyPress(m, "enter")
-	if m.tab != envTab {
-		t.Fatalf("command menu went to %v", m.tab)
-	}
 }
 
 func TestHeaderMarksProductionAndBlockedDestinations(t *testing.T) {

@@ -125,7 +125,7 @@ func TestG3MissingVariableOpensTheEnvironmentOnIt(t *testing.T) {
 	press(m, "s", "enter")
 	wantScreen(t, m, "tenantId")
 	typeText(m, "acme")
-	press(m, "enter", "ctrl+s")
+	press(m, "enter")
 	wantScreen(t, m, "Saved staging")
 	if len(got) != 0 {
 		t.Fatal("saving the environment sent the request")

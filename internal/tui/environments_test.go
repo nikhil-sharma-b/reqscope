@@ -9,24 +9,167 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/nikhil-sharma-b/reqscope/internal/project"
+	"github.com/nikhil-sharma-b/reqscope/internal/tui"
 )
+
+func manageEnvironments(t *testing.T, m *tui.Model) {
+	t.Helper()
+	press(m, "e")
+	moveTo(t, m, "Manage environments…")
+	press(m, "enter")
+}
+
+func TestManageEnvironmentsOpensFromPickerAndReturnsAt80Columns(t *testing.T) {
+	root := workspace(t, "https://api.example.test", "staging", false)
+	s, _ := project.Load(root)
+	staging, _ := s.Resolve("staging")
+	staging.Variables = map[string]string{"tenantId": "acme", "region": "eu-west-1", "apiVersion": "2024-06"}
+	if err := project.SaveEnvironment(root, staging.Environment, staging.Revision, false, false); err != nil {
+		t.Fatal(err)
+	}
+	vault := project.NewCredentials(&memoryStore{values: map[string]string{}})
+	binding := project.CredentialBinding{Name: "token", Kind: "bearer", Module: "api",
+		Destination: "https://api.example.test/", In: "header", Field: "Authorization"}
+	if err := vault.Save(root, staging.ID, binding, "private-token-value", false); err != nil {
+		t.Fatal(err)
+	}
+	m := newCredentialModel(t, root, vault)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	press(m, "n", "esc")
+	before := screen(m)
+	manageEnvironments(t, m)
+	wantScreen(t, m, "Environments", "staging — in use", "production", "No base URL", "New environment…")
+	press(m, "enter")
+	wantScreen(t, m, "Variables fill {{name}} in paths, headers and bodies.", "https://api.example.test · not production",
+		"Add variable", "Credentials (1)…", "Authorization header · api.example.test", "Base URL and classification…", "Delete environment…",
+		"tenantId", "acme", "region", "eu-west-1", "apiVersion", "2024-06")
+	rejectScreen(t, m, "╭─", "Request fields", "private-token-value")
+	if lines := strings.Split(screen(m), "\n"); len(lines) != 24 || ansiWidth(lines[len(lines)-1]) != 80 {
+		t.Fatalf("expected an 80×24 screen:\n%s", screen(m))
+	}
+	press(m, "esc", "esc")
+	if after := screen(m); before != after {
+		t.Fatalf("leaving the manager did not return to the request:\n%s", after)
+	}
+}
+
+func TestManageEnvironmentsCreatesWithVariablesOnly(t *testing.T) {
+	root := workspace(t, "https://staging.example.test", "staging", false)
+	s, _ := project.Load(root)
+	staging, _ := s.Resolve("staging")
+	staging.Variables["region"] = "eu-west-1"
+	origin, _ := project.Origin("https://other.example.test")
+	staging.ApprovedOrigins = []string{origin}
+	if err := project.SaveEnvironment(root, staging.Environment, staging.Revision, false, false); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(t, root, 80, 24)
+	manageEnvironments(t, m)
+	press(m, "G", "enter")
+	wantScreen(t, m, "New environment", "New environments are not production. Credentials are never copied.")
+	typeText(m, "qa")
+	press(m, "tab")
+	typeText(m, "https://qa.example.test")
+	press(m, "tab")
+	for i := 0; i <= len(s.Environments) && !strings.Contains(screen(m), "staging (variables only)"); i++ {
+		press(m, "right")
+	}
+	wantScreen(t, m, "staging (variables only)")
+	press(m, "enter")
+	wantScreen(t, m, "Created qa", "staging — in use")
+	s, _ = project.Load(root)
+	qa, err := s.Resolve("qa")
+	if err != nil || qa.Classification != "nonproduction" || qa.BaseURLs["api"] != "https://qa.example.test" ||
+		qa.Variables["region"] != "eu-west-1" || len(qa.ApprovedOrigins) != 0 {
+		t.Fatalf("created environment: %+v, %v", qa, err)
+	}
+}
+
+func TestManageEnvironmentsRenamesAndDeletesVariables(t *testing.T) {
+	root := workspace(t, "https://staging.example.test", "staging", false)
+	s, _ := project.Load(root)
+	staging, _ := s.Resolve("staging")
+	staging.Variables["region"], staging.Variables["tenantId"] = "eu-west-1", "acme"
+	if err := project.SaveEnvironment(root, staging.Environment, staging.Revision, false, false); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(t, root, 80, 24)
+	manageEnvironments(t, m)
+	press(m, "enter")
+	moveTo(t, m, "tenantId")
+	press(m, "enter", "ctrl+u")
+	typeText(m, "region")
+	press(m, "tab", "enter")
+	wantScreen(t, m, "Rename variable in staging", "✕ Already used in staging", "acme", "Renaming does not update references to {{tenantId}}.")
+	s, _ = project.Load(root)
+	staging, _ = s.Resolve("staging")
+	if staging.Variables["region"] != "eu-west-1" || staging.Variables["tenantId"] != "acme" {
+		t.Fatalf("duplicate name changed variables: %+v", staging.Variables)
+	}
+	press(m, "ctrl+u")
+	typeText(m, "tenant")
+	press(m, "tab", "enter")
+	wantScreen(t, m, "tenant", "acme")
+	rejectScreen(t, m, "tenantId")
+	press(m, "d")
+	wantScreen(t, m, "Keep tenant", "will no longer get {{tenant}}")
+	press(m, "enter", "d", "down", "enter")
+	s, _ = project.Load(root)
+	staging, _ = s.Resolve("staging")
+	if len(staging.Variables) != 1 || staging.Variables["region"] != "eu-west-1" {
+		t.Fatalf("variables after deletion: %+v", staging.Variables)
+	}
+}
+
+func TestManageEnvironmentsClassifiesProductionByChoice(t *testing.T) {
+	root := workspace(t, "https://staging.example.test", "staging", false)
+	m := newModel(t, root, 80, 24)
+	manageEnvironments(t, m)
+	press(m, "enter")
+	moveTo(t, m, "Base URL and classification…")
+	press(m, "enter")
+	moveTo(t, m, "Production")
+	press(m, "enter", "ctrl+s")
+	wantScreen(t, m, "Mark staging as production?", "sends ask first", "--confirm")
+	if !selected(m, "Keep as not production") {
+		t.Fatal("Keep as not production is not selected")
+	}
+	press(m, "enter")
+	s, _ := project.Load(root)
+	staging, _ := s.Resolve("staging")
+	if staging.Classification != "nonproduction" {
+		t.Fatal("the safe option changed the classification")
+	}
+	press(m, "enter", "ctrl+s", "down", "enter")
+	wantScreen(t, m, "▲ PRODUCTION", "Saved staging")
+	s, _ = project.Load(root)
+	staging, _ = s.Resolve("staging")
+	if staging.Classification != "production" {
+		t.Fatal("did not save production classification")
+	}
+}
 
 func TestEnvironmentEditSelectAndAllowCLI(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	root := t.TempDir()
 	project.Init(root, "Demo", false)
 	m := newModel(t, root)
-	goTo(m, "environments")
+	manageEnvironments(t, m)
 	moveTo(t, m, "staging")
 	press(m, "enter")
-	wantScreen(t, m, "Edit staging", "Base URLs", "Variables")
+	moveTo(t, m, "Base URL and classification…")
+	press(m, "enter")
+	wantScreen(t, m, "Edit staging", "Base URLs")
 	moveTo(t, m, "+ add")
 	press(m, "enter")
 	typeText(m, "api=https://staging.example.com/v1")
-	press(m, "enter", "G", "enter")
-	typeText(m, "ordinary=value")
 	press(m, "enter", "ctrl+s")
 	wantScreen(t, m, "Saved staging")
+	press(m, "g", "enter")
+	typeText(m, "ordinary")
+	press(m, "tab")
+	typeText(m, "value")
+	press(m, "enter")
 	s, _ := project.Load(root)
 	e, _ := s.Resolve("staging")
 	if e.BaseURLs["api"] != "https://staging.example.com/v1" || e.Variables["ordinary"] != "value" {
@@ -61,23 +204,26 @@ func TestEnvironmentStaysVisibleAtNarrowWidths(t *testing.T) {
 }
 
 func TestEnvironmentDeleteAsksFirst(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	root := t.TempDir()
-	project.Init(root, "Delete", false)
+	root := workspace(t, "https://staging.example.test", "staging", false)
 	m := newModel(t, root, 80, 24)
-	goTo(m, "environments")
+	manageEnvironments(t, m)
 	moveTo(t, m, "staging")
 	press(m, "d")
-	wantScreen(t, m, "Delete staging?")
+	wantScreen(t, m, "Delete staging?", "1 base URL and 0 variables", "CLI access is revoked", "Stored credentials stay on this machine",
+		"It is in use. Choose an environment before sending again.")
+	if !selected(m, "Keep staging") {
+		t.Fatal("Keep staging is not selected")
+	}
 	press(m, "esc")
 	if s, _ := project.Load(root); len(s.Environments) != 3 {
 		t.Fatal("cancel deleted")
 	}
 	press(m, "d", "enter")
 	if s, _ := project.Load(root); len(s.Environments) != 3 {
-		t.Fatal("enter confirmed a delete; only y should")
+		t.Fatal("enter selected deletion instead of keeping the environment")
 	}
-	press(m, "d", "y")
+	press(m, "d", "down", "enter")
+	wantScreen(t, m, "Deleted staging", "no environment yet")
 	s, _ := project.Load(root)
 	if _, err := s.Resolve("staging"); err == nil {
 		t.Fatal("not deleted")
@@ -89,8 +235,10 @@ func TestLoweringProductionAsksFirst(t *testing.T) {
 	root := t.TempDir()
 	project.Init(root, "Lower", false)
 	m := newModel(t, root)
-	goTo(m, "environments")
+	manageEnvironments(t, m)
 	moveTo(t, m, "production")
+	press(m, "enter")
+	moveTo(t, m, "Base URL and classification…")
 	press(m, "enter")
 	wantScreen(t, m, "Production", "yes, ask before every send")
 	moveTo(t, m, "Production")
@@ -101,7 +249,7 @@ func TestLoweringProductionAsksFirst(t *testing.T) {
 	if s, _ := project.Load(root); s.Environments[1].Classification != "production" {
 		t.Fatal("cancel lowered the classification")
 	}
-	press(m, "ctrl+s", "y")
+	press(m, "ctrl+s", "down", "enter")
 	s, _ := project.Load(root)
 	e, _ := s.Resolve("production")
 	if e.Classification != "nonproduction" {
@@ -120,10 +268,12 @@ func TestImportedAPIsNeedABaseURL(t *testing.T) {
 	}
 	m := newModel(t, root)
 	press(m, "e", "j", "enter", "enter")
-	wantScreen(t, m, "No base URL for Petstore in staging", "Environments (:)")
-	goTo(m, "environments")
+	wantScreen(t, m, "No base URL for Petstore in staging")
+	manageEnvironments(t, m)
 	moveTo(t, m, "staging")
-	wantScreen(t, m, "Petstore  not set")
+	wantScreen(t, m, "No base URL: requests can't be sent until you set one")
+	press(m, "enter")
+	moveTo(t, m, "Base URL and classification…")
 	press(m, "enter")
 	moveTo(t, m, "Petstore")
 	press(m, "enter")
@@ -165,7 +315,7 @@ func TestMaskedCredentialsReplaceDeleteAndSessionFallback(t *testing.T) {
 					press(m, "y")
 				}
 			}
-			goTo(m, "environments")
+			manageEnvironments(t, m)
 			moveTo(t, m, "staging")
 			press(m, "c")
 			wantScreen(t, m, "Credentials for staging", "No credentials yet")

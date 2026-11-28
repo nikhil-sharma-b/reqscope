@@ -24,6 +24,8 @@ import (
 // searches every command instead.
 func (m *Model) actionsMenu() modal {
 	switch {
+	case m.envs != nil:
+		return m.commandMenu()
 	case m.screen == requestScreen && m.req != nil:
 		return m.requestMenu(m.req)
 	case m.context() == "saved":

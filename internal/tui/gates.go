@@ -183,19 +183,12 @@ func originHost(origin string) string {
 	return strings.TrimSuffix(host, ":80")
 }
 
-// editEnvVariable opens the environment editor typing name's value.
+// editEnvVariable opens the variable form focused on the missing value.
 func (m *Model) editEnvVariable(e project.Resource, name string) {
-	m.editEnv(e, false)
-	ed := m.modal.(*envEditor)
-	if _, ok := ed.env.Variables[name]; !ok {
-		ed.env.Variables[name] = ""
-	}
-	for i, r := range ed.rows(m) {
-		if r.key == "var:"+name {
-			ed.cursor = i
-		}
-	}
-	ed.editing, ed.editKey = newInput(ed.env.Variables[name], "value"), "var:"+name
+	_, exists := e.Variables[name]
+	f := m.variableForm(e, name, !exists)
+	f.title, f.cursor = "Set "+name+" for "+e.Name, 1
+	m.modal = f
 }
 
 // confirmProduction asks before a production send: y for a read (G1),
