@@ -211,7 +211,7 @@ func (f *importFlow) finishRefresh(m *Model, p project.RefreshPreview) {
 	approvalErr := project.ApproveSourceOrigins(f.dir, slices.Sorted(maps.Keys(f.approved)))
 	m.importing = nil
 	m.sync()
-	m.switchTab(endpointsTab)
+	m.goToPlace(endpointsPlace)
 	if m.schemas {
 		m.leaveSchemas()
 	}

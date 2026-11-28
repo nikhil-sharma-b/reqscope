@@ -9,7 +9,7 @@ import (
 )
 
 func (m *Model) historyHints() []string {
-	l := m.lists[historyTab]
+	l := m.lists[historyPlace]
 	if l.filtering || l.query() != "" {
 		hints := []string{}
 		if m.listLen() > 0 {
@@ -18,7 +18,7 @@ func (m *Model) historyHints() []string {
 		return append(hints, hint("esc", "clear"))
 	}
 	if len(m.history) == 0 {
-		return []string{hint(m.keyName(actTab1), "Endpoints")}
+		return []string{hint(m.keyName(actGoEndpoints), "Endpoints")}
 	}
 	if len(m.marked) == 2 {
 		return []string{hint(m.keyName(actOpen), "compare"), hint(m.keyName(actCompare), "unmark"), hint("esc", "clear marks")}
@@ -81,7 +81,7 @@ func (m *Model) pinRun(r project.Run) {
 		return
 	}
 	if !r.Pinned {
-		m.lists[historyTab].cursor, m.lists[historyTab].offset = 0, 0
+		m.lists[historyPlace].cursor, m.lists[historyPlace].offset = 0, 0
 	}
 	m.loadHistory()
 	m.ok(notice)
@@ -100,7 +100,7 @@ func (m *Model) deleteRun(r project.Run) {
 			"  " + evidence, quiet.Render("Saved requests and scenarios are not changed.")},
 		options: []choiceOption{
 			{label: "Keep run"},
-			{label: "Delete run", consequence: "— can't be undone", destructive: true, run: func(m *Model) tea.Cmd {
+			{label: "Delete run", consequence: "can't be undone", destructive: true, run: func(m *Model) tea.Cmd {
 				if err := project.ChangeRun(m.root, r.ID, "delete-confirmed", ""); err != nil {
 					m.fail(err)
 					return nil
@@ -144,7 +144,7 @@ func (m *Model) reopenRun(r project.Run) {
 	}
 	m.drafts[d.key] = d
 	m.modal = nil
-	m.switchTab(endpointsTab)
+	m.goToPlace(endpointsPlace)
 	m.show(d)
 	if omitted {
 		m.say("Reopened from History. Re-enter inputs that could not be restored.")

@@ -142,36 +142,34 @@ func (em *environmentManager) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 		*cursor = environmentPage(rows, *cursor, 1, em.pageHeight)
 	case actPageUp:
 		*cursor = environmentPage(rows, *cursor, -1, em.pageHeight)
-	case actNewEnv:
-		m.newEnvironment()
-	case actUseEnv, actAuthorize, actCredentials, actDeleteEnv:
-		if detail && id == actDeleteEnv {
-			if current.variable != nil {
-				m.deleteVariable(e, *current.variable)
-			}
-			return nil
-		}
-		if !detail {
-			var ok bool
-			e, ok = m.envByID(current.envID)
-			if !ok {
-				return nil
-			}
-		}
-		switch id {
-		case actUseEnv:
-			m.useEnv(e)
-		case actAuthorize:
-			m.authorize(e, nil)
-		case actCredentials:
-			m.modal = m.credentialList(e, false)
-		case actDeleteEnv:
-			m.deleteEnvironment(e)
-		}
-	case actQuit, actEnvironment, actHelp, actPalette, actTab1, actTab3, actTab4:
+	case actQuit, actEnvironment, actHelp, actPalette, actGoEndpoints, actGoScenarios, actGoHistory:
 		return m.do(id)
 	}
 	return nil
+}
+
+// selectedVariable is the variable row under the cursor, when the screen
+// shows one environment.
+func (em *environmentManager) selectedVariable(m *Model) (project.Resource, string, bool) {
+	e, ok := m.envByID(em.envID)
+	if !ok {
+		return project.Resource{}, "", false
+	}
+	rows := em.detailRows(m, e)
+	if v := rows[max(0, min(em.editCursor, len(rows)-1))].variable; v != nil {
+		return e, *v, true
+	}
+	return project.Resource{}, "", false
+}
+
+// variableMenu is the : menu on a variable: edit it, or delete it after a
+// Choice that keeps it by default.
+func (m *Model) variableMenu(e project.Resource, name string) modal {
+	return (&choiceModal{title: name, lines: []string{quiet.Render("Variable in " + e.Name)}, other: searchCommands, options: []choiceOption{
+		{label: "Rename or change value…", run: func(m *Model) tea.Cmd { m.modal = m.variableForm(e, name, false); return nil }},
+		{label: "Delete…", run: func(m *Model) tea.Cmd { m.deleteVariable(e, name); return nil }},
+		allCommands(),
+	}}).open()
 }
 
 func environmentPage(rows []environmentRow, cursor, step, height int) int {
@@ -247,8 +245,8 @@ func (em *environmentManager) content(m *Model, width, height int) (string, []st
 		header = []string{url + quiet.Render(" · "+class), "", section("Variables")}
 		below = []string{"", quiet.Render("Variables fill {{name}} in paths, headers and bodies.")}
 		if rows[min(cursor, len(rows)-1)].variable != nil {
-			if k := m.keys.key(actDeleteEnv); k != "" {
-				hints = append(hints, hint(k, "delete variable"))
+			if k := m.keys.key(actPalette); k != "" {
+				hints = append(hints, hint(k, "actions"))
 			}
 		}
 	} else {

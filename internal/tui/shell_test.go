@@ -53,12 +53,12 @@ func TestHeaderNamesProjectPlacesAndDestination(t *testing.T) {
 		t.Fatalf("row 2 is not the rule under the header: %q", lines[1])
 	}
 	keyPress(m, "2")
-	if m.tab != historyTab {
-		t.Fatalf("2 went to %v", m.tab)
+	if m.place != historyPlace {
+		t.Fatalf("2 went to %v", m.place)
 	}
 	keyPress(m, "3")
-	if m.tab != scenariosTab {
-		t.Fatalf("3 went to %v", m.tab)
+	if m.place != scenariosPlace {
+		t.Fatalf("3 went to %v", m.place)
 	}
 }
 

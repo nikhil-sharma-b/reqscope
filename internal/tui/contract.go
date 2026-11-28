@@ -58,7 +58,7 @@ func (m *Model) openContractPage(p *contractPage, push bool) {
 
 // openEndpointContract opens the contract of an endpoint from Endpoints.
 func (m *Model) openEndpointContract(e project.EndpointMatch) {
-	m.openContractPage(&contractPage{sourceID: e.SourceID, endpointID: e.ID, back: tabNames[endpointsTab]}, false)
+	m.openContractPage(&contractPage{sourceID: e.SourceID, endpointID: e.ID, back: placeNames[endpointsPlace]}, false)
 }
 
 // openSchemaPage opens a named schema from the schemas list.

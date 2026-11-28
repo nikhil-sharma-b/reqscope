@@ -22,7 +22,7 @@ const (
 
 // goToNames are the Go to rows, named for where they go.
 var goToNames = map[action]string{
-	actTab1: tabNames[endpointsTab], actTab4: tabNames[historyTab], actTab3: tabNames[scenariosTab],
+	actGoEndpoints: placeNames[endpointsPlace], actGoHistory: placeNames[historyPlace], actGoScenarios: placeNames[scenariosPlace],
 }
 
 // command is one row of the command menu.
@@ -41,9 +41,6 @@ func (m *Model) commands() []command {
 	for _, d := range m.keys.defs {
 		switch d.id {
 		case actPalette, actUp, actDown, actTop, actBottom, actPageUp, actPageDown, actFocus:
-			continue
-		}
-		if slicesContains(d.scopes, scopeEnvs) {
 			continue
 		}
 		c := command{id: d.id, label: d.desc}

@@ -262,10 +262,14 @@ func TestSharedRequestNamesItsScenariosBeforeSaving(t *testing.T) {
 	typeText(m, "/changed")
 	press(m, "enter", "ctrl+s")
 	wantScreen(t, m, "Change a shared request?", "Affected")
+	if !selected(m, "Keep editing") {
+		t.Fatal("saving is selected first")
+	}
+	press(m, "y", "enter")
 	if before, _ := project.GetCase(root, c.ID); before.Request.URL == "/changed" {
 		t.Fatal("saved before confirming")
 	}
-	press(m, "y")
+	press(m, "ctrl+s", "down", "enter")
 	if after, _ := project.GetCase(root, c.ID); after.Request.URL != "/changed" {
 		t.Fatal("confirmed save did not write")
 	}

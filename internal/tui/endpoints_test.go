@@ -268,10 +268,13 @@ func TestContractEditPreviewApplyAndExport(t *testing.T) {
 	typeText(m, "change an endpoint or schema")
 	runEditor(t, m, send(m, "enter"))
 	wantScreen(t, m, "Apply this contract change?", "create schema")
+	if !selected(m, "Keep the contract as it is") {
+		t.Fatal("applying is selected first")
+	}
 	if specs, _ := project.Specifications(root); specs[0].Revision != s.Revision {
 		t.Fatal("preview wrote")
 	}
-	press(m, "enter")
+	press(m, "down", "enter")
 	if specs, _ := project.Specifications(root); len(specs[0].Schemas) != 1 || specs[0].Schemas[0].Name != "Proposed" {
 		t.Fatalf("not saved:\n%s", screen(m))
 	}

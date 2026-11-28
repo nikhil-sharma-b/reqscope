@@ -280,17 +280,16 @@ func (ed *envEditor) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 	case "a":
 		ed.cursor = len(rows) - 1
 		ed.editing, ed.editKey = newInput("", "api=https://api.example.com"), "add:base"
-	case "d":
-		kind, name, _ := strings.Cut(current.key, ":")
-		if kind == "base" {
-			delete(ed.env.BaseURLs, name)
-		}
 	case "ctrl+s":
 		return ed.save(m)
 	case "esc":
 		if ed.changed() {
-			m.modal = &confirmModal{title: "Discard changes?", yes: "discard", lines: []string{"Your changes to this environment are not saved."},
-				onNo: func(m *Model) tea.Cmd { m.modal = ed; return nil }}
+			m.modal = (&choiceModal{title: "Discard changes to " + ed.original.Name + "?", back: ed,
+				lines: []string{"Your changes to this environment are not saved."},
+				options: []choiceOption{
+					{label: "Keep editing"},
+					{label: "Discard changes", consequence: "can't be undone", destructive: true, run: func(m *Model) tea.Cmd { m.modal = nil; return nil }},
+				}}).open()
 			return nil
 		}
 		m.modal = nil
@@ -444,7 +443,7 @@ func (ed *envEditor) content(m *Model, width, height int) (string, []string, []s
 	ed.offset = max(0, min(ed.offset, len(lines)-height))
 	lines = lines[ed.offset:]
 	title := "Edit " + ed.original.Name
-	hints := []string{hint("enter", "edit"), hint("a", "add"), hint("d", "remove"), hint("ctrl+s", "save"), hint("esc", "close")}
+	hints := []string{hint("enter", "edit"), hint("a", "add"), hint("ctrl+s", "save"), hint("esc", "close")}
 	if ed.editing != nil {
 		hints = []string{hint("enter", "done"), hint("esc", "cancel edit")}
 	} else if rows[ed.cursor].key == "class" {
@@ -485,36 +484,44 @@ func (c *credentialList) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 	case "esc":
 		m.modal = nil
 	case "j", "down":
-		c.cursor = min(c.cursor+1, max(0, len(c.states)-1))
+		c.cursor = min(c.cursor+1, len(c.states))
 	case "k", "up":
 		c.cursor = max(0, c.cursor-1)
-	case "n":
-		m.modal = m.credentialForm(c.env, project.SecretState{}, c.recovery)
 	case "enter":
-		if len(c.states) > 0 {
-			m.modal = m.credentialForm(c.env, c.states[c.cursor], c.recovery)
-		}
-	case "d":
-		if len(c.states) == 0 {
+		// The last row adds a credential; the others open their actions.
+		if c.cursor >= len(c.states) {
+			m.modal = m.credentialForm(c.env, project.SecretState{}, c.recovery)
 			return nil
 		}
-		name := c.states[c.cursor].Name
-		m.modal = (&choiceModal{title: "Delete " + name + "?", back: c,
-			lines: []string{"The CLI loses access to this environment until you allow it again."},
-			options: []choiceOption{{label: "Keep credential"}, {
-				label: "Delete", destructive: true, danger: true, consequence: "remove the value from this machine",
-				run: func(m *Model) tea.Cmd {
-					if err := m.credentials.Delete(m.root, c.env.ID, name); err != nil {
-						m.fail(err)
-						return nil
-					}
-					m.sync()
-					m.modal = m.credentialList(c.env, c.recovery)
-					m.ok("Deleted " + name)
-					return nil
-				}}}}).open()
+		m.modal = c.actions(c.states[c.cursor])
 	}
 	return nil
+}
+
+// actions lists what can be done with one credential: replace its value, or
+// delete it after a Choice that keeps it by default.
+func (c *credentialList) actions(s project.SecretState) modal {
+	return (&choiceModal{title: s.Name, back: c, options: []choiceOption{
+		{label: "Replace the value…", run: func(m *Model) tea.Cmd { m.modal = m.credentialForm(c.env, s, c.recovery); return nil }},
+		{label: "Delete…", run: func(m *Model) tea.Cmd { m.modal = c.confirmDelete(s.Name); return nil }},
+	}}).open()
+}
+
+func (c *credentialList) confirmDelete(name string) modal {
+	return (&choiceModal{title: "Delete " + name + "?", back: c,
+		lines: []string{"The CLI loses access to this environment until you allow it again."},
+		options: []choiceOption{{label: "Keep credential"}, {
+			label: "Delete", destructive: true, danger: true, consequence: "remove the value from this machine",
+			run: func(m *Model) tea.Cmd {
+				if err := m.credentials.Delete(m.root, c.env.ID, name); err != nil {
+					m.fail(err)
+					return nil
+				}
+				m.sync()
+				m.modal = m.credentialList(c.env, c.recovery)
+				m.ok("Deleted " + name)
+				return nil
+			}}}}).open()
 }
 
 func (c *credentialList) content(m *Model, width, height int) (string, []string, []string) {
@@ -524,7 +531,7 @@ func (c *credentialList) content(m *Model, width, height int) (string, []string,
 	}
 	body = append(body, "")
 	if len(c.states) == 0 {
-		body = append(body, "No credentials yet.")
+		body = append(body, "No credentials yet.", "")
 	}
 	var rows []string
 	for i, s := range c.states {
@@ -535,10 +542,18 @@ func (c *credentialList) content(m *Model, width, height int) (string, []string,
 		if !s.Configured {
 			state = sp("missing", warnStyle)
 		}
-		rows = append(rows, row([]span{plain(pad(middle(s.Name, width-17), width-16)), state}, width, i == c.cursor))
+		rows = append(rows, row([]span{sp(gutter(i == c.cursor), accent), plain(pad(middle(s.Name, width-19), width-18)), state}, width, i == c.cursor))
 	}
+	if len(c.states) > 0 {
+		rows = append(rows, "")
+	}
+	rows = append(rows, row([]span{sp(gutter(c.cursor == len(c.states)), accent), plain("Add credential…")}, width, c.cursor == len(c.states)))
 	room := max(1, height-len(body))
-	scroll := max(0, c.cursor-room+1)
+	cursorRow := c.cursor
+	if c.cursor == len(c.states) && len(c.states) > 0 {
+		cursorRow++
+	}
+	scroll := max(0, cursorRow-room+1)
 	body = append(body, scrollLines(rows, &scroll, room, &c.pos)...)
 	if c.err != "" {
 		body = append(body, "", badStyle.Render(c.err))
@@ -547,11 +562,8 @@ func (c *credentialList) content(m *Model, width, height int) (string, []string,
 	if c.recovery {
 		name = shortID(c.env.ID)
 	}
-	hints := []string{hint("n", "add")}
-	if len(c.states) > 0 {
-		hints = append(hints, hint("enter", "replace"), hint("d", "delete"))
-	}
-	return "Credentials for " + name, body, append(hints, hint("esc", "close"))
+	hints := []string{hint("enter", "choose"), hint("↑↓", "move"), hint("esc", "close")}
+	return "Credentials for " + name, body, hints
 }
 
 // credentialForm adds or replaces one credential. In recovery it shows no

@@ -517,9 +517,9 @@ func (f *importFlow) save(m *Model, spec project.Specification, candidate *proje
 	} else {
 		m.sync()
 	}
-	m.switchTab(endpointsTab)
+	m.goToPlace(endpointsPlace)
 	m.schemas = false
-	m.lists[endpointsTab] = listState{}
+	m.lists[endpointsPlace] = listState{}
 	m.skipHeader(1)
 	from := filepath.Base(spec.Location)
 	if candidate != nil {

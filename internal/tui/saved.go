@@ -25,6 +25,9 @@ import (
 func (m *Model) actionsMenu() modal {
 	switch {
 	case m.envs != nil:
+		if e, name, ok := m.envs.selectedVariable(m); ok {
+			return m.variableMenu(e, name)
+		}
 		return m.commandMenu()
 	case m.screen == requestScreen && m.req != nil:
 		return m.requestMenu(m.req)
@@ -34,11 +37,11 @@ func (m *Model) actionsMenu() modal {
 		}
 	case m.scen != nil:
 		return m.scenarioEditorMenu()
-	case m.screen == browseScreen && m.tab == scenariosTab:
+	case m.screen == browseScreen && m.place == scenariosPlace:
 		if s, ok := m.selectedScenario(); ok {
 			return m.scenarioMenu(s)
 		}
-	case m.tab == historyTab:
+	case m.place == historyPlace:
 		if r, ok := m.selectedRun(); ok {
 			return m.runActions(r, nil)
 		}
@@ -350,7 +353,7 @@ func (m *Model) confirmDeleteCase(c project.CaseResource) {
 		}
 		lines = append(lines, "", "Take it out of them before deleting it.")
 		m.modal = (&choiceModal{title: "Delete " + c.Name + "?", lines: lines, options: []choiceOption{keep,
-			{label: "Go to Scenarios", run: func(m *Model) tea.Cmd { m.switchTab(scenariosTab); return nil }}}}).open()
+			{label: "Go to Scenarios", run: func(m *Model) tea.Cmd { m.goToPlace(scenariosPlace); return nil }}}}).open()
 		return
 	}
 	lines := []string{"This removes:", "  " + caseFile(c.ID)}

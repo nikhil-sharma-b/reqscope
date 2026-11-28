@@ -112,8 +112,12 @@ func TestManageEnvironmentsRenamesAndDeletesVariables(t *testing.T) {
 	wantScreen(t, m, "tenant", "acme")
 	rejectScreen(t, m, "tenantId")
 	press(m, "d")
+	rejectScreen(t, m, "Keep tenant")
+	press(m, ":")
+	wantScreen(t, m, "Rename or change value…", "Delete…")
+	press(m, "down", "enter")
 	wantScreen(t, m, "Keep tenant", "will no longer get {{tenant}}")
-	press(m, "enter", "d", "down", "enter")
+	press(m, "enter", ":", "down", "enter", "down", "enter")
 	s, _ = project.Load(root)
 	staging, _ = s.Resolve("staging")
 	if len(staging.Variables) != 1 || staging.Variables["region"] != "eu-west-1" {
@@ -175,15 +179,27 @@ func TestEnvironmentEditSelectAndAllowCLI(t *testing.T) {
 	if e.BaseURLs["api"] != "https://staging.example.com/v1" || e.Variables["ordinary"] != "value" {
 		t.Fatalf("%+v", e)
 	}
-	press(m, "u")
+	press(m, "e")
+	moveTo(t, m, "staging")
+	press(m, "enter")
 	wantScreen(t, m, "Now sending to staging", "● staging")
-	press(m, "a")
+	allowCLI := func() {
+		t.Helper()
+		press(m, "esc")
+		moveTo(t, m, "Origins and CLI access…")
+		press(m, "enter")
+		moveTo(t, m, "CLI · staging")
+		press(m, "enter")
+	}
+	allowCLI()
 	wantScreen(t, m, "Allow the CLI to use staging?", "Exact origins", "https://staging.example.com")
 	press(m, "esc")
 	if _, err := project.CheckCLIAccess(root, "staging", "api", ""); err == nil {
 		t.Fatal("cancelling granted access")
 	}
-	press(m, "a", "down", "enter")
+	press(m, "esc", "enter")
+	allowCLI()
+	press(m, "down", "enter")
 	if _, err := project.CheckCLIAccess(root, "staging", "api", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -209,6 +225,14 @@ func TestEnvironmentDeleteAsksFirst(t *testing.T) {
 	manageEnvironments(t, m)
 	moveTo(t, m, "staging")
 	press(m, "d")
+	rejectScreen(t, m, "Delete staging?")
+	deleteStaging := func() {
+		t.Helper()
+		press(m, "enter")
+		moveTo(t, m, "Delete environment…")
+		press(m, "enter")
+	}
+	deleteStaging()
 	wantScreen(t, m, "Delete staging?", "1 base URL and 0 variables", "CLI access is revoked", "Stored credentials stay on this machine",
 		"It is in use. Choose an environment before sending again.")
 	if !selected(m, "Keep staging") {
@@ -218,11 +242,11 @@ func TestEnvironmentDeleteAsksFirst(t *testing.T) {
 	if s, _ := project.Load(root); len(s.Environments) != 3 {
 		t.Fatal("cancel deleted")
 	}
-	press(m, "d", "enter")
+	press(m, "enter")
 	if s, _ := project.Load(root); len(s.Environments) != 3 {
 		t.Fatal("enter selected deletion instead of keeping the environment")
 	}
-	press(m, "d", "down", "enter")
+	press(m, "down", "enter")
 	wantScreen(t, m, "Deleted staging", "no environment yet")
 	s, _ := project.Load(root)
 	if _, err := s.Resolve("staging"); err == nil {
@@ -293,8 +317,11 @@ func TestMaskedCredentialsReplaceDeleteAndSessionFallback(t *testing.T) {
 				t.Helper()
 				if replace {
 					press(m, "enter")
+					wantScreen(t, m, "Replace the value…", "Delete…")
+					press(m, "enter")
 				} else {
-					press(m, "n")
+					moveTo(t, m, "Add credential…")
+					press(m, "enter")
 					typeText(m, "login")
 				}
 				wantScreen(t, m, "credential for staging")
@@ -334,7 +361,9 @@ func TestMaskedCredentialsReplaceDeleteAndSessionFallback(t *testing.T) {
 			}
 			manageEnvironments(t, m)
 			moveTo(t, m, "staging")
-			press(m, "c")
+			press(m, "enter")
+			moveTo(t, m, "Credentials (0)…")
+			press(m, "enter")
 			wantScreen(t, m, "Credentials for staging", "No credentials yet")
 			add("entry-private-value", false)
 			if states, _ := vault.Inspect(root, "staging"); len(states) != 1 || !states[0].Configured {
@@ -348,7 +377,12 @@ func TestMaskedCredentialsReplaceDeleteAndSessionFallback(t *testing.T) {
 			if _, err := project.CheckCLIAccess(root, "staging", "api", ""); err == nil {
 				t.Fatal("replacing a credential kept the CLI grant")
 			}
-			press(m, "d", "down", "enter")
+			moveTo(t, m, "login")
+			press(m, "d")
+			rejectScreen(t, m, "Delete login?")
+			press(m, "enter", "down", "enter")
+			wantScreen(t, m, "Delete login?", "Keep credential")
+			press(m, "down", "enter")
 			if states, _ := vault.Inspect(root, "staging"); len(states) != 0 || len(store.values) != 0 {
 				t.Fatal("not deleted")
 			}
@@ -363,7 +397,9 @@ func TestCredentialCanBeKeptForThisSessionOnly(t *testing.T) {
 	m := newCredentialModel(t, root, vault)
 	manageEnvironments(t, m)
 	moveTo(t, m, "staging")
-	press(m, "c", "n")
+	press(m, "enter")
+	moveTo(t, m, "Credentials (0)…")
+	press(m, "enter", "enter")
 	typeText(m, "token")
 	press(m, "tab", "right", "tab", "tab")
 	wantScreen(t, m, "https://api.example.test/v2", "Exact origin and path")
@@ -475,7 +511,7 @@ func TestUnreadableKeychainShowsOnlyIdentitiesUntilRecovered(t *testing.T) {
 	moveTo(t, m, production.ID)
 	press(m, "u")
 	wantScreen(t, m, "Requests go to "+production.ID)
-	press(m, "c", "enter")
+	press(m, "c", "enter", "enter")
 	wantScreen(t, m, "Replace credential for")
 	rejectScreen(t, m, "private-value-from-unreadable-store")
 	press(m, "tab", "tab")
@@ -517,11 +553,16 @@ func TestExternalChangesReloadCleanDraftsAndKeepEditedOnes(t *testing.T) {
 	poll(t, m)
 	wantScreen(t, m, "/local-draft", "changed on disk")
 	press(m, "ctrl+s")
-	wantScreen(t, m, "Changed on disk", "/external-two", "/local-draft", "o keep mine", "t take theirs")
+	wantScreen(t, m, "Changed on disk", "/external-two", "/local-draft", "Keep mine — replaces the version on disk", "Take the version on disk — your edits are lost")
+	if !selected(m, "Keep editing") {
+		t.Fatal("keep editing is not selected")
+	}
+	press(m, "o", "t", "enter")
 	if current, _ := project.GetCase(root, c.ID); current.Request.URL != "/external-two" {
 		t.Fatal("saving overwrote the version on disk before asking")
 	}
-	press(m, "o")
+	wantScreen(t, m, "/local-draft")
+	press(m, "ctrl+s", "down", "enter")
 	if current, _ := project.GetCase(root, c.ID); current.Request.URL != "/local-draft" {
 		t.Fatal("keep mine did not save")
 	}
@@ -538,7 +579,7 @@ func TestExternalChangesReloadCleanDraftsAndKeepEditedOnes(t *testing.T) {
 	typeText(m, "/mine")
 	press(m, "enter")
 	poll(t, m)
-	press(m, "ctrl+s", "t")
+	press(m, "ctrl+s", "down", "down", "enter")
 	wantScreen(t, m, "/theirs", "Loaded the version on disk")
 	press(m, "enter", "ctrl+u")
 	typeText(m, "/discard-me")

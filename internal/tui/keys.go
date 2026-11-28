@@ -26,7 +26,6 @@ const (
 	scopeSaved
 	scopeScenarios
 	scopeHistory
-	scopeEnvs
 	scopeRequest
 	scopeForm
 	scopeResponse
@@ -37,13 +36,13 @@ const (
 var scopeNames = map[scope]string{
 	scopeGlobal: "Everywhere", scopeNav: "Moving around", scopeBrowse: "Lists",
 	scopeEndpoints: "Endpoints", scopeSaved: "Saved requests", scopeScenarios: "Scenarios",
-	scopeHistory: "History", scopeEnvs: "Environments", scopeRequest: "Request",
+	scopeHistory: "History", scopeRequest: "Request",
 	scopeForm: "Request fields", scopeResponse: "Response", scopeContract: "Contract", scopeCommand: "Commands",
 }
 
 const (
 	actQuit, actHelp, actPalette, actEnvironment                     action = "quit", "help", "commands", "environment"
-	actTab1, actTab3, actTab4                                        action = "endpoints", "scenarios", "history"
+	actGoEndpoints, actGoScenarios, actGoHistory                     action = "endpoints", "scenarios", "history"
 	actUp, actDown, actTop, actBottom, actPageDown, actPageUp        action = "up", "down", "top", "bottom", "page-down", "page-up"
 	actFocus, actFilter, actOpen                                     action = "switch-pane", "filter", "open"
 	actNewRequest, actImport, actSchemas                             action = "new-request", "import", "schemas"
@@ -52,7 +51,6 @@ const (
 	actRunScenario, actNewScenario, actDeleteScenario                action = "run-scenario", "new-scenario", "delete-scenario"
 	actCheckScenario, actApproveLogins, actDuplicateScenario         action = "check-scenario", "approve-logins", "duplicate-scenario"
 	actPin, actDeleteRun, actCompare                                 action = "pin", "delete-run", "compare"
-	actUseEnv, actNewEnv, actDeleteEnv, actAuthorize, actCredentials action = "use-environment", "new-environment", "delete-environment", "allow-cli", "credentials"
 	actSend, actSave, actEditRaw                                     action = "send", "save", "edit-json"
 	actEdit, actAdd, actRemove, actMethodCycle, actBody, actBodyType action = "edit", "add", "remove", "method", "body", "body-type"
 	actAttach, actFind, actCopy, actHeaders                          action = "attach", "find", "copy", "headers"
@@ -80,9 +78,9 @@ func actionTable() []actionDef {
 		{actHelp, "keys", "Keys for this screen", []string{"?"}, g, 99},
 		{actPalette, "commands", "Open the command menu", []string{":", "ctrl+p"}, g, 98},
 		{actEnvironment, "environment", "Choose environment…", []string{"e"}, g, 3},
-		{actTab1, "", "Go to endpoints", []string{"1"}, g, 0},
-		{actTab4, "", "Go to history", []string{"2"}, g, 0},
-		{actTab3, "", "Go to scenarios", []string{"3"}, g, 0},
+		{actGoEndpoints, "", "Go to endpoints", []string{"1"}, g, 0},
+		{actGoHistory, "", "Go to history", []string{"2"}, g, 0},
+		{actGoScenarios, "", "Go to scenarios", []string{"3"}, g, 0},
 
 		{actUp, "", "Move up", []string{"k", "up"}, n, 0},
 		{actDown, "", "Move down", []string{"j", "down"}, n, 0},
@@ -117,13 +115,8 @@ func actionTable() []actionDef {
 
 		{actPin, "pin", "Pin or unpin the run", []string{"p"}, []scope{scopeHistory}, 2},
 		{actCompare, "mark", "Mark or unmark a run for comparison", []string{"space"}, []scope{scopeHistory}, 4},
-		{actDeleteRun, "delete", "Delete the run", []string{"d"}, []scope{scopeHistory}, 5},
-
-		{actUseEnv, "use", "Send requests to this environment", []string{"u"}, []scope{scopeEnvs}, 2},
-		{actNewEnv, "new", "Create an environment", []string{"n"}, []scope{scopeEnvs}, 4},
-		{actCredentials, "credentials", "Manage stored credentials", []string{"c"}, []scope{scopeEnvs}, 5},
-		{actAuthorize, "allow CLI", "Review and allow CLI access", []string{"a"}, []scope{scopeEnvs}, 6},
-		{actDeleteEnv, "delete", "Delete the environment", []string{"d"}, []scope{scopeEnvs}, 7},
+		// Delete has no key: it is in the run's : menu, and asks first.
+		{actDeleteRun, "delete", "Delete the run…", nil, []scope{scopeHistory}, 0},
 
 		{actSend, "send", "Send the request", []string{"s"}, []scope{scopeRequest}, 1},
 		{actSave, "save", "Save the request", []string{"ctrl+s"}, []scope{scopeRequest}, 8},
@@ -173,7 +166,7 @@ var contexts = map[string][]scope{
 	"saved":        {scopeSaved, scopeBrowse, scopeNav, scopeGlobal},
 	"scenarios":    {scopeScenarios, scopeBrowse, scopeNav, scopeGlobal},
 	"history":      {scopeHistory, scopeBrowse, scopeNav, scopeGlobal},
-	"environments": {scopeEnvs, scopeNav, scopeGlobal},
+	"environments": {scopeNav, scopeGlobal},
 	"form":         {scopeForm, scopeRequest, scopeNav, scopeGlobal},
 	"response":     {scopeResponse, scopeRequest, scopeNav, scopeGlobal},
 	"contract":     {scopeContract, scopeNav, scopeGlobal},
@@ -288,11 +281,13 @@ func newKeymap(c KeyConfig) (*keymap, error) {
 }
 
 // retiredActions were removed with the key menu, the pane keys, the Saved
-// place, and the method and tag keys that typing a verb and grouping by tag
-// replaced; a keys.yaml that still binds them loads with a note instead of
-// failing.
+// and Environments places, and the method and tag keys that typing a verb and
+// grouping by tag replaced; a keys.yaml that still binds them loads with a
+// note instead of failing. The environment screen's rows and : menu do what
+// its keys did.
 var retiredActions = map[string]bool{"zoom": true, "pane-left": true, "pane-right": true, "next-tab": true, "previous-tab": true,
-	"saved": true, "method-filter": true, "group-by-tag": true}
+	"saved": true, "method-filter": true, "group-by-tag": true,
+	"use-environment": true, "new-environment": true, "delete-environment": true, "allow-cli": true, "credentials": true}
 
 func validKey(s string) bool {
 	if utf8.RuneCountInString(s) == 1 {

@@ -145,19 +145,27 @@ func (c *choiceModal) content(m *Model, width, height int) (string, []string, []
 
 // rows draws one option: the selected one on the selection fill, a
 // destructive one with its consequence in warn, then its description.
+// gutter is the marker column of a row: › on the selected one.
+func gutter(selected bool) string {
+	if selected {
+		return "› "
+	}
+	return "  "
+}
+
 func (o choiceOption) rows(selected bool, width int) []string {
 	var body []string
-	gutter, style := "  ", lipglossPlain
+	style := lipglossPlain
 	if o.danger {
 		style = badStyle
 	}
 	if selected {
-		gutter, style = "› ", style.Bold(true)
+		style = style.Bold(true)
 	}
 	if o.gap {
 		body = append(body, "")
 	}
-	spans := []span{sp(gutter, accent), sp(o.label, style)}
+	spans := []span{sp(gutter(selected), accent), sp(o.label, style)}
 	if o.tag != "" {
 		spans = append(spans, sp(o.tag, quiet))
 	}

@@ -22,18 +22,18 @@ type previewCache struct {
 }
 
 func (m *Model) browseView(width, height int) []string {
-	title := tabNames[m.tab]
-	if m.tab == endpointsTab && m.schemas {
+	title := placeNames[m.place]
+	if m.place == endpointsPlace && m.schemas {
 		title = "Schemas"
 	}
 	// Endpoints keeps its preview pane with nothing to show once a find
 	// matches nothing, so the person sees the find, not a missing pane.
-	hasPreview := m.listLen() > 0 || m.tab == endpointsTab && !m.importFirst()
+	hasPreview := m.listLen() > 0 || m.place == endpointsPlace && !m.importFirst()
 	list := func(w int, focused bool) []string {
 		lines := m.listView(w-4, height-2)
-		l := &m.lists[m.tab]
+		l := &m.lists[m.place]
 		other := ""
-		if hasPreview && m.tab != historyTab && !(m.tab == endpointsTab && m.schemas) {
+		if hasPreview && m.place != historyPlace && !(m.place == endpointsPlace && m.schemas) {
 			other = m.otherPane("Preview")
 		}
 		return drawPane(pane{title: title, count: m.paneCount(), other: other, lines: lines,
@@ -44,15 +44,15 @@ func (m *Model) browseView(width, height int) []string {
 		return drawPane(pane{title: m.previewTitle(), other: m.otherPane(title), lines: body, scroll: scroll, focused: focused}, w, height)
 	}
 	// Schemas are a list to pick from; each opens in the contract viewer.
-	if m.tab == historyTab || m.tab == endpointsTab && m.schemas {
+	if m.place == historyPlace || m.place == endpointsPlace && m.schemas {
 		return list(width, true)
 	}
 	// Below the split width one pane shows at a time: whichever has focus.
 	// Scenarios are short, so their steps show under the list instead (N8).
-	if width < splitWidth && m.tab == scenariosTab && !m.detailFocus && m.listLen() > 0 {
+	if width < splitWidth && m.place == scenariosPlace && !m.detailFocus && m.listLen() > 0 {
 		top := min(height/2, m.listLen()+4)
 		listLines := m.listView(width-4, top-2)
-		l := &m.lists[m.tab]
+		l := &m.lists[m.place]
 		upper := drawPane(pane{title: title, count: m.paneCount(), lines: listLines,
 			scroll: scrollInfo{l.offset, l.page, m.listLen()}, focused: true}, width, top)
 		body, _ := m.detailLines(width-4, height-top-2)
@@ -72,10 +72,10 @@ func (m *Model) browseView(width, height int) []string {
 // on Endpoints how many of them match.
 func (m *Model) paneCount() string {
 	n := strconv.Itoa(m.listCount())
-	if m.tab == historyTab && m.lists[historyTab].query() != "" {
+	if m.place == historyPlace && m.lists[historyPlace].query() != "" {
 		return n + " of " + strconv.Itoa(len(m.history))
 	}
-	if m.tab == endpointsTab && !m.schemas && m.lists[endpointsTab].query() != "" {
+	if m.place == endpointsPlace && !m.schemas && m.lists[endpointsPlace].query() != "" {
 		return n + " of " + strconv.Itoa(m.unfilteredCount())
 	}
 	return n
@@ -84,7 +84,7 @@ func (m *Model) paneCount() string {
 // previewTitle names what the preview shows: on Endpoints the selected
 // endpoint or saved request.
 func (m *Model) previewTitle() string {
-	if m.tab == endpointsTab && !m.schemas {
+	if m.place == endpointsPlace && !m.schemas {
 		if e, ok := m.selectedEndpoint(); ok {
 			return e.Method + " " + e.Path
 		}
@@ -107,13 +107,13 @@ func (m *Model) detailLines(width, height int) ([]string, scrollInfo) {
 // previewLines describes the selection in full on wide screens.
 func (m *Model) previewLines(width int) []string {
 	if m.listLen() == 0 {
-		if m.tab == endpointsTab && !m.schemas && !m.importFirst() {
+		if m.place == endpointsPlace && !m.schemas && !m.importFirst() {
 			return []string{quiet.Render("Nothing selected.")}
 		}
 		return nil
 	}
-	switch m.tab {
-	case endpointsTab:
+	switch m.place {
+	case endpointsPlace:
 		if m.schemas {
 			return nil
 		}
@@ -123,7 +123,7 @@ func (m *Model) previewLines(width int) []string {
 		if c, ok := m.selectedCase(); ok {
 			return m.casePreview(c, width)
 		}
-	case scenariosTab:
+	case scenariosPlace:
 		if s, ok := m.selectedScenario(); ok {
 			return m.scenarioPreview(s, width)
 		}
@@ -579,8 +579,8 @@ func (m *Model) openSelection() tea.Cmd {
 		m.startImport("")
 		return nil
 	}
-	switch m.tab {
-	case endpointsTab:
+	switch m.place {
+	case endpointsPlace:
 		if m.schemas {
 			if r, ok := m.selectedSchema(); ok {
 				m.openSchemaPage(r)
@@ -595,13 +595,13 @@ func (m *Model) openSelection() tea.Cmd {
 		} else if c, ok := m.selectedCase(); ok {
 			m.openCase(c)
 		}
-	case scenariosTab:
+	case scenariosPlace:
 		if s, ok := m.selectedScenario(); ok {
 			m.openScenarioEditor(s)
 		} else if len(m.data.scenarios) == 0 {
 			m.newScenario()
 		}
-	case historyTab:
+	case historyPlace:
 		if len(m.marked) == 2 {
 			m.showComparison(m.marked[0], m.marked[1])
 		} else if r, ok := m.selectedRun(); ok {
@@ -630,10 +630,10 @@ func (m *Model) endpointAction(id action) (bool, tea.Cmd) {
 			m.say("Import an API first")
 			return true, nil
 		}
-		m.switchTab(endpointsTab)
+		m.goToPlace(endpointsPlace)
 		if !m.schemas {
-			m.endpointList, m.schemas = m.lists[endpointsTab], true
-			m.lists[endpointsTab] = listState{}
+			m.endpointList, m.schemas = m.lists[endpointsPlace], true
+			m.lists[endpointsPlace] = listState{}
 		}
 	case actCopyURL, actCopyPath:
 		e, ok := m.selectedEndpoint()
@@ -662,7 +662,7 @@ func (m *Model) endpointAction(id action) (bool, tea.Cmd) {
 // leaveSchemas returns to the endpoints list as it was left.
 func (m *Model) leaveSchemas() {
 	m.schemas = false
-	m.lists[endpointsTab], m.endpointList = m.endpointList, listState{}
+	m.lists[endpointsPlace], m.endpointList = m.endpointList, listState{}
 	m.skipHeader(1)
 }
 
@@ -680,7 +680,7 @@ func (m *Model) selectedSource() *project.Specification {
 	if len(m.data.specs) == 0 {
 		return nil
 	}
-	if m.tab == endpointsTab {
+	if m.place == endpointsPlace {
 		if m.schemas {
 			if r, ok := m.selectedSchema(); ok {
 				return r.spec
@@ -845,15 +845,18 @@ func (m *Model) editContract() tea.Cmd {
 		for _, s := range impact.Scenarios {
 			lines = append(lines, "Scenario       "+s.Name)
 		}
-		m.modal = &confirmModal{title: "Apply this contract change?", lines: lines, yes: "apply", enterOK: true, onYes: func(m *Model) tea.Cmd {
-			if _, err := project.EditContract(m.root, d.Kind, d.Action, d.ContractEdit, false, m.credentials); err != nil {
-				m.fail(err)
+		m.modal = (&choiceModal{title: "Apply this contract change?", lines: lines, options: []choiceOption{
+			{label: "Keep the contract as it is"},
+			{label: "Apply the change", run: func(m *Model) tea.Cmd {
+				if _, err := project.EditContract(m.root, d.Kind, d.Action, d.ContractEdit, false, m.credentials); err != nil {
+					m.fail(err)
+					return nil
+				}
+				m.sync()
+				m.ok("Contract changed")
 				return nil
-			}
-			m.sync()
-			m.ok("Contract changed")
-			return nil
-		}}
+			}},
+		}}).open()
 		return nil, nil
 	})
 }

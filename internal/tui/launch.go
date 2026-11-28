@@ -315,7 +315,7 @@ func (m *Model) createProject(dir, name string) tea.Cmd {
 	if m.root == "" {
 		return cmd
 	}
-	m.switchTab(endpointsTab)
+	m.goToPlace(endpointsPlace)
 	m.ok("Created " + name)
 	return cmd
 }

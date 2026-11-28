@@ -44,7 +44,7 @@ func (l *listState) clearFilter() {
 
 // clearFind ends the find on the current list and selects its first row.
 func (m *Model) clearFind() {
-	m.lists[m.tab].clearFilter()
+	m.lists[m.place].clearFilter()
 	m.skipHeader(1)
 }
 
@@ -72,15 +72,15 @@ type source struct {
 func noHeaders(int) bool { return false }
 
 func (m *Model) source() source {
-	switch m.tab {
-	case endpointsTab:
+	switch m.place {
+	case endpointsPlace:
 		if m.schemas {
 			return m.schemaSource()
 		}
 		return m.endpointSource()
-	case scenariosTab:
+	case scenariosPlace:
 		return m.scenarioSource()
-	case historyTab:
+	case historyPlace:
 		return m.historySource()
 	}
 	return source{header: noHeaders}
@@ -89,7 +89,7 @@ func (m *Model) source() source {
 func (m *Model) listLen() int { return m.source().n }
 
 func (m *Model) listCount() int {
-	if m.tab == endpointsTab && !m.schemas {
+	if m.place == endpointsPlace && !m.schemas {
 		return m.endpoints().count
 	}
 	src := m.source()
@@ -103,21 +103,21 @@ func (m *Model) listCount() int {
 }
 
 func (m *Model) clampLists() {
-	saved := m.tab
-	for t := range tabCount {
-		m.tab = t
+	saved := m.place
+	for t := range placeCount {
+		m.place = t
 		l := &m.lists[t]
 		n := m.listLen()
 		l.cursor = max(0, min(l.cursor, n-1))
 		m.skipHeader(1)
 	}
-	m.tab = saved
+	m.place = saved
 }
 
 // skipHeader moves the cursor off a group heading in the given direction.
 func (m *Model) skipHeader(dir int) {
 	src := m.source()
-	l := &m.lists[m.tab]
+	l := &m.lists[m.place]
 	if src.n == 0 {
 		l.cursor = 0
 		return
@@ -147,7 +147,7 @@ func (m *Model) navigate(id action) {
 		}
 		return
 	}
-	l := &m.lists[m.tab]
+	l := &m.lists[m.place]
 	page := max(1, l.page-1)
 	if m.detailFocus {
 		m.detailScroll += map[action]int{actUp: -1, actDown: 1, actPageDown: page, actPageUp: -page, actTop: -1 << 30, actBottom: 1 << 30}[id]
@@ -184,15 +184,15 @@ func (m *Model) pageSize() int { return max(1, m.height-6) }
 // listView draws the filter line and the visible rows, keeping the cursor
 // two rows clear of either edge where it can.
 func (m *Model) listView(width, height int) []string {
-	l := &m.lists[m.tab]
+	l := &m.lists[m.place]
 	src := m.source()
 	lines := []string{m.listHeading(width, src)}
-	if m.tab == historyTab && src.n > 0 {
+	if m.place == historyPlace && src.n > 0 {
 		lines = append(lines, quiet.Render(" "+clip(m.historyListNote(), width-1)))
 	}
 	// Endpoints names its count in the pane title, so the line under it is
 	// only for a find.
-	if m.tab == endpointsTab && !m.schemas && l.query() == "" && !l.filtering {
+	if m.place == endpointsPlace && !m.schemas && l.query() == "" && !l.filtering {
 		lines = nil
 	}
 	rows := max(1, height-len(lines))
@@ -229,12 +229,12 @@ func (m *Model) listView(width, height int) []string {
 
 // listHeading is the filter as it is typed, or what the list holds.
 func (m *Model) listHeading(width int, src source) string {
-	l := &m.lists[m.tab]
+	l := &m.lists[m.place]
 	count := m.listCount()
 	right := ""
 	var left string
 	switch {
-	case (m.tab == historyTab || m.tab == endpointsTab && !m.schemas) && (l.filtering || l.query() != ""):
+	case (m.place == historyPlace || m.place == endpointsPlace && !m.schemas) && (l.filtering || l.query() != ""):
 		left = accentBold.Render("/") + " " + l.filter.view(max(1, width-4), l.filtering)
 	case l.filtering:
 		left = accentBold.Render("/") + " " + l.filter.view(max(1, width-ansi.StringWidth(right)-16), true) + "  " + quiet.Render(fmt.Sprintf("%d match%s", count, plural(count, "", "es")))
@@ -254,9 +254,9 @@ func plural(n int, one, many string) string {
 }
 
 func (m *Model) listNoun(n int) string {
-	nouns := [tabCount][2]string{{"endpoint", "endpoints"}, {"scenario", "scenarios"}, {"run", "runs"}}
-	noun := nouns[m.tab]
-	if m.tab == endpointsTab && m.schemas {
+	nouns := [placeCount][2]string{endpointsPlace: {"endpoint", "endpoints"}, historyPlace: {"run", "runs"}, scenariosPlace: {"scenario", "scenarios"}}
+	noun := nouns[m.place]
+	if m.place == endpointsPlace && m.schemas {
 		noun = [2]string{"schema", "schemas"}
 	}
 	text := strconv.Itoa(n) + " " + noun[1]
@@ -267,8 +267,8 @@ func (m *Model) listNoun(n int) string {
 }
 
 func (m *Model) unfilteredCount() int {
-	switch m.tab {
-	case endpointsTab:
+	switch m.place {
+	case endpointsPlace:
 		if m.schemas {
 			n := 0
 			for _, s := range m.data.specs {
@@ -281,9 +281,9 @@ func (m *Model) unfilteredCount() int {
 			n += len(s.Endpoints)
 		}
 		return n
-	case scenariosTab:
+	case scenariosPlace:
 		return len(m.data.scenarios)
-	case historyTab:
+	case historyPlace:
 		return len(m.history)
 	}
 	return len(m.data.snapshot.Environments)
@@ -361,7 +361,7 @@ func splitVerb(q string) (method, rest string) {
 
 func (m *Model) endpoints() *endpointCache {
 	c := &m.epCache
-	q := m.lists[endpointsTab].query()
+	q := m.lists[endpointsPlace].query()
 	if c.valid && c.specGen == m.data.specGen && c.caseGen == m.data.caseGen && c.query == q {
 		return c
 	}
@@ -521,7 +521,7 @@ func (m *Model) selectedRow() (epRow, bool) {
 		return epRow{}, false
 	}
 	c := m.endpoints()
-	l := m.lists[endpointsTab]
+	l := m.lists[endpointsPlace]
 	if l.cursor < 0 || l.cursor >= len(c.rows) {
 		return epRow{}, false
 	}
@@ -550,7 +550,7 @@ func (m *Model) selectCase(id string) {
 	m.schemas = false
 	for i, r := range m.endpoints().rows {
 		if r.kind == caseRow && m.data.cases[r.c].ID == id {
-			m.lists[endpointsTab].cursor = i
+			m.lists[endpointsPlace].cursor = i
 			return
 		}
 	}
@@ -594,8 +594,8 @@ func (m *Model) endpointSource() source {
 	switch {
 	case len(m.data.specs) == 0 && len(m.data.cases) == 0:
 		src.empty = m.noEndpoints()
-	case m.lists[endpointsTab].query() != "":
-		src.empty = []string{"No endpoints match “" + m.lists[endpointsTab].query() + "”.", quiet.Render(fmt.Sprintf("esc clears the find and shows all %d.", m.unfilteredCount()))}
+	case m.lists[endpointsPlace].query() != "":
+		src.empty = []string{"No endpoints match “" + m.lists[endpointsPlace].query() + "”.", quiet.Render(fmt.Sprintf("esc clears the find and shows all %d.", m.unfilteredCount()))}
 	default:
 		src.empty = m.noMatch()
 	}
@@ -670,7 +670,7 @@ func (m *Model) noEndpoints() []string {
 }
 
 func (m *Model) noMatch() []string {
-	if q := m.lists[m.tab].query(); q != "" {
+	if q := m.lists[m.place].query(); q != "" {
 		return []string{"Nothing matches “" + q + "”.", "", hint("esc", "clear the filter")}
 	}
 	return []string{"Nothing here yet."}
@@ -705,7 +705,7 @@ type schemaCache struct {
 
 func (m *Model) schemaRows() []schemaRow {
 	c := &m.schemaCache
-	q := m.lists[endpointsTab].query()
+	q := m.lists[endpointsPlace].query()
 	if c.valid && c.specGen == m.data.specGen && c.query == q {
 		return c.rows
 	}
@@ -754,7 +754,7 @@ func (m *Model) schemaSource() source {
 	src.empty = []string{"No schemas."}
 	if len(m.data.specs) == 0 {
 		src.empty = []string{"No API imported yet.", "", hint(m.keyName(actImport), "import an OpenAPI file or a Swagger URL")}
-	} else if m.lists[endpointsTab].query() != "" {
+	} else if m.lists[endpointsPlace].query() != "" {
 		src.empty = m.noMatch()
 	}
 	return src
@@ -776,7 +776,7 @@ func (m *Model) caseRoute(d project.RequestDraft) (string, string) {
 }
 
 func (m *Model) filteredScenarios() []project.ScenarioResource {
-	q := m.lists[scenariosTab].query()
+	q := m.lists[scenariosPlace].query()
 	var out []project.ScenarioResource
 	for _, s := range m.data.scenarios {
 		if matches(q, s.Name) {
@@ -806,7 +806,7 @@ func (m *Model) scenarioSource() source {
 }
 
 func (m *Model) filteredRuns() []project.Run {
-	q := strings.ToLower(m.lists[historyTab].query())
+	q := strings.ToLower(m.lists[historyPlace].query())
 	if q == "" {
 		return m.history
 	}
@@ -851,7 +851,7 @@ func runRoute(r project.Run) (string, string) {
 func (m *Model) historyRows() ([]project.Run, map[int]string) {
 	items := m.filteredRuns()
 	headings := map[int]string{}
-	l := m.lists[historyTab]
+	l := m.lists[historyPlace]
 	if len(items) == 0 || l.filtering || l.query() != "" {
 		return items, headings
 	}
@@ -880,7 +880,7 @@ func runRowIndex(i int, headings map[int]string) int {
 }
 
 func (m *Model) historyListNote() string {
-	l := m.lists[historyTab]
+	l := m.lists[historyPlace]
 	switch {
 	case l.filtering || l.query() != "":
 		return "Matches endpoint, status or environment, e.g. orders, 5xx, production."
@@ -925,7 +925,7 @@ func (m *Model) historySource() source {
 			plain("  "), sp(ago(r.StartedAt, time.Now()), quiet)}
 		return row(spans, width, selected)
 	}
-	switch q := m.lists[historyTab].query(); {
+	switch q := m.lists[historyPlace].query(); {
 	case q != "":
 		src.empty = []string{"No runs match " + q, quiet.Render("Find looks at endpoint, status and environment.")}
 	default:
@@ -964,12 +964,12 @@ func (m *Model) selectedScenario() (project.ScenarioResource, bool) {
 	if len(items) == 0 {
 		return project.ScenarioResource{}, false
 	}
-	return items[min(m.lists[scenariosTab].cursor, len(items)-1)], true
+	return items[min(m.lists[scenariosPlace].cursor, len(items)-1)], true
 }
 
 func (m *Model) selectedRun() (project.Run, bool) {
 	items, headings := m.historyRows()
-	i := runRowIndex(m.lists[historyTab].cursor, headings)
+	i := runRowIndex(m.lists[historyPlace].cursor, headings)
 	if i < 0 || i >= len(items) {
 		return project.Run{}, false
 	}
@@ -981,5 +981,5 @@ func (m *Model) selectedSchema() (schemaRow, bool) {
 	if len(rows) == 0 {
 		return schemaRow{}, false
 	}
-	return rows[min(m.lists[endpointsTab].cursor, len(rows)-1)], true
+	return rows[min(m.lists[endpointsPlace].cursor, len(rows)-1)], true
 }

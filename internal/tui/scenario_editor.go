@@ -242,7 +242,7 @@ func (m *Model) saveScenarioDraft() error {
 func (m *Model) selectScenario(id string) {
 	for i, item := range m.filteredScenarios() {
 		if item.ID == id {
-			m.lists[scenariosTab].cursor = i
+			m.lists[scenariosPlace].cursor = i
 		}
 	}
 }
@@ -315,7 +315,7 @@ func (e *scenarioEditor) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 		e.cursor = n
 	case actPalette:
 		m.modal = m.scenarioEditorMenu()
-	case actTab1, actTab3, actTab4:
+	case actGoEndpoints, actGoScenarios, actGoHistory:
 		m.closeScenarioEditor()
 		return m.do(id)
 	default:
@@ -513,7 +513,7 @@ func (m *Model) runScenarioByID(id string) tea.Cmd {
 		return nil
 	}
 	m.scen = nil
-	m.switchTab(scenariosTab)
+	m.goToPlace(scenariosPlace)
 	m.selectScenario(id)
 	return m.runScenario(s, nil)
 }

@@ -30,17 +30,19 @@ const (
 	contractScreen
 )
 
-type tabID int
+// placeID is one of the three places a project is organised into, in the
+// order of their keys: 1 Endpoints, 2 History, 3 Scenarios.
+type placeID int
 
 const (
-	endpointsTab tabID = iota
-	scenariosTab
-	historyTab
-	tabCount
+	endpointsPlace placeID = iota
+	historyPlace
+	scenariosPlace
+	placeCount
 )
 
-var tabNames = [tabCount]string{"Endpoints", "Scenarios", "History"}
-var tabContexts = [tabCount]string{"endpoints", "scenarios", "history"}
+var placeNames = [placeCount]string{endpointsPlace: "Endpoints", historyPlace: "History", scenariosPlace: "Scenarios"}
+var placeContexts = [placeCount]string{endpointsPlace: "endpoints", historyPlace: "history", scenariosPlace: "scenarios"}
 
 type flashKind int
 
@@ -96,8 +98,8 @@ type Model struct {
 	credErr error
 
 	screen         screen
-	tab            tabID
-	lists          [tabCount]listState
+	place          placeID
+	lists          [placeCount]listState
 	envs           *environmentManager
 	recoveryCursor int
 
@@ -434,12 +436,12 @@ func (m *Model) context() string {
 		}
 		return "form"
 	}
-	if m.screen == browseScreen && m.tab == endpointsTab {
+	if m.screen == browseScreen && m.place == endpointsPlace {
 		if _, ok := m.selectedCase(); ok {
 			return "saved"
 		}
 	}
-	return tabContexts[m.tab]
+	return placeContexts[m.place]
 }
 
 func (m *Model) keyName(id action) string {
@@ -461,11 +463,11 @@ func (m *Model) back() tea.Cmd {
 			return nil
 		}
 		m.screen = browseScreen
-	case m.lists[m.tab].query() != "":
+	case m.lists[m.place].query() != "":
 		m.clearFind()
-	case m.tab == historyTab && len(m.marked) > 0:
+	case m.place == historyPlace && len(m.marked) > 0:
 		m.marked = nil
-	case m.tab == endpointsTab && m.schemas:
+	case m.place == endpointsPlace && m.schemas:
 		m.leaveSchemas()
 	}
 	return nil
@@ -486,7 +488,7 @@ func (m *Model) focusPane(right bool) {
 		m.respFocus = right
 		return
 	}
-	m.detailFocus = right && m.listLen() > 0 && !(m.tab == endpointsTab && m.schemas)
+	m.detailFocus = right && m.listLen() > 0 && !(m.place == endpointsPlace && m.schemas)
 }
 
 // otherPane is what the focused pane's title says about the other one: the
@@ -530,17 +532,17 @@ func (m *Model) do(id action) tea.Cmd {
 		m.modal = m.actionsMenu()
 	case actEnvironment:
 		m.modal = m.envPicker("")
-	case actTab1, actTab3, actTab4:
-		m.switchTab(map[action]tabID{actTab1: endpointsTab, actTab3: scenariosTab, actTab4: historyTab}[id])
+	case actGoEndpoints, actGoScenarios, actGoHistory:
+		m.goToPlace(map[action]placeID{actGoEndpoints: endpointsPlace, actGoScenarios: scenariosPlace, actGoHistory: historyPlace}[id])
 	case actFocus:
-		if m.screen != browseScreen || m.tab != historyTab {
+		if m.screen != browseScreen || m.place != historyPlace {
 			m.focusPane(!m.rightFocused())
 		}
 	case actUp, actDown, actTop, actBottom, actPageDown, actPageUp:
 		m.navigate(id)
 	case actFilter:
-		m.lists[m.tab].startFilter()
-		if m.tab == historyTab {
+		m.lists[m.place].startFilter()
+		if m.place == historyPlace {
 			m.inputChanged()
 		}
 	case actOpen:
@@ -599,7 +601,7 @@ func (m *Model) runCommand(id action) tea.Cmd {
 		m.envs = nil
 	}
 	// Saved requests live under their endpoints, on Endpoints.
-	tabs := map[scope]tabID{scopeEndpoints: endpointsTab, scopeSaved: endpointsTab, scopeScenarios: scenariosTab, scopeHistory: historyTab}
+	homes := map[scope]placeID{scopeEndpoints: endpointsPlace, scopeSaved: endpointsPlace, scopeScenarios: scenariosPlace, scopeHistory: historyPlace}
 	here := contexts[m.context()]
 	for _, s := range d.scopes {
 		if slicesContains(here, s) {
@@ -608,7 +610,7 @@ func (m *Model) runCommand(id action) tea.Cmd {
 	}
 	switch s := d.scopes[0]; s {
 	case scopeEndpoints, scopeSaved, scopeScenarios, scopeHistory:
-		m.switchTab(tabs[s])
+		m.goToPlace(homes[s])
 	case scopeRequest, scopeForm, scopeResponse:
 		if m.req == nil {
 			m.say("Open an endpoint or saved request first")
@@ -631,14 +633,14 @@ func slicesContains(list []scope, s scope) bool {
 	return false
 }
 
-func (m *Model) switchTab(t tabID) {
+func (m *Model) goToPlace(t placeID) {
 	m.envs = nil
 	m.scen = nil
 	m.screen = browseScreen
 	m.contract = nil
-	m.tab = t
+	m.place = t
 	m.detailFocus, m.detailScroll = false, 0
-	if t == historyTab {
+	if t == historyPlace {
 		m.loadHistory()
 	}
 }
@@ -732,9 +734,6 @@ func (m *Model) workspaceView(width, height int) []string {
 	return append(lines, m.hintBar(width))
 }
 
-// places are the three a project is organised into, in key order.
-var places = []tabID{endpointsTab, historyTab, scenariosTab}
-
 // header names the project and the places, and says where a request will go:
 // the environment and its resolved base URL, then what blocks sending, if
 // anything. Production is the loudest thing here. As the window narrows,
@@ -752,15 +751,15 @@ func (m *Model) header(width int) []string {
 	name := bold.Render(m.data.snapshot.Manifest.Name)
 	placeList := func(compact bool) string {
 		var parts []string
-		for i, t := range places {
-			n := strconv.Itoa(i + 1)
+		for t := range placeCount {
+			n := strconv.Itoa(int(t) + 1)
 			switch {
-			case t == m.tab:
-				parts = append(parts, quiet.Render(n)+" "+accentBold.Render(tabNames[t]))
+			case t == m.place:
+				parts = append(parts, quiet.Render(n)+" "+accentBold.Render(placeNames[t]))
 			case compact:
 				parts = append(parts, quiet.Render(n))
 			default:
-				parts = append(parts, quiet.Render(n+" "+tabNames[t]))
+				parts = append(parts, quiet.Render(n+" "+placeNames[t]))
 			}
 		}
 		return strings.Join(parts, "  ")
@@ -806,7 +805,7 @@ func (m *Model) header(width int) []string {
 	fits := func(left, right string) bool {
 		return ansi.StringWidth(left)+ansi.StringWidth(right)+3 <= width
 	}
-	if m.tab == historyTab {
+	if m.place == historyPlace {
 		left := name + "  " + full
 		for _, sendsTo := range []bool{true, false} {
 			room := width - 4 - ansi.StringWidth(left) - ansi.StringWidth(right(sendsTo, ""))
@@ -884,7 +883,7 @@ func (m *Model) headerModule(e project.Resource) string {
 	if m.screen == requestScreen && m.req != nil && m.req.request.Module != "" {
 		return m.req.request.Module
 	}
-	if m.tab == endpointsTab && !m.schemas {
+	if m.place == endpointsPlace && !m.schemas {
 		if ep, ok := m.selectedEndpoint(); ok {
 			return ep.ModuleID
 		}
@@ -1094,10 +1093,10 @@ func (m *Model) openLabel() string {
 	if m.importFirst() {
 		return "import a spec"
 	}
-	if m.tab == historyTab && len(m.marked) == 2 {
+	if m.place == historyPlace && len(m.marked) == 2 {
 		return "compare"
 	}
-	return [tabCount]string{"open request", "edit", "open run"}[m.tab]
+	return [placeCount]string{endpointsPlace: "open request", historyPlace: "open run", scenariosPlace: "edit"}[m.place]
 }
 
 // browseHints are the states of a list whose hints are not the scope's
@@ -1105,7 +1104,7 @@ func (m *Model) openLabel() string {
 // saved request, whose other actions are in the command menu.
 func (m *Model) browseHints() []string {
 	switch {
-	case m.tab == historyTab:
+	case m.place == historyPlace:
 		return m.historyHints()
 	case m.detailFocus:
 		label := m.openLabel()
@@ -1113,13 +1112,13 @@ func (m *Model) browseHints() []string {
 			label = "view contract"
 		}
 		return []string{m.hint(m.keyName(actOpen), label, hintPrimary), m.hint(m.keyName(actFocus), "back to list", hintPlain), m.hint("↑↓", "scroll", hintPlain)}
-	case m.listLen() == 0 && m.lists[m.tab].query() != "" && !m.lists[m.tab].filtering:
+	case m.listLen() == 0 && m.lists[m.place].query() != "" && !m.lists[m.place].filtering:
 		hints := []string{m.hint("esc", "clear find", hintPrimary)}
 		if k := m.keys.key(actEnvironment); k != "" {
 			hints = append(hints, m.hint(k, "environment", hintPlain))
 		}
 		return hints
-	case m.tab == endpointsTab && m.schemas && !m.lists[m.tab].filtering:
+	case m.place == endpointsPlace && m.schemas && !m.lists[m.place].filtering:
 		var hints []string
 		if m.listLen() > 0 {
 			hints = append(hints, m.hint(m.keyName(actOpen), "open schema", hintPrimary))
@@ -1128,9 +1127,9 @@ func (m *Model) browseHints() []string {
 			hints = append(hints, m.hint(k, "find", hintPlain))
 		}
 		return append(hints, m.hint("esc", "back to Endpoints", hintPlain))
-	case m.tab == scenariosTab && len(m.data.scenarios) == 0:
+	case m.place == scenariosPlace && len(m.data.scenarios) == 0:
 		return []string{m.hint(m.keyName(actOpen), "create", hintPrimary)}
-	case m.tab == scenariosTab && m.listLen() > 0 && !m.lists[m.tab].filtering:
+	case m.place == scenariosPlace && m.listLen() > 0 && !m.lists[m.place].filtering:
 		tone := hintPlain
 		if e, ok := m.envByID(m.data.activeEnv); ok && e.Classification == "production" {
 			tone = hintDanger
@@ -1174,7 +1173,7 @@ func (m *Model) hintApplies(id action) bool {
 	case actSchemas:
 		return len(m.data.specs) > 0
 	case actFilter:
-		return !empty || m.lists[m.tab].query() != ""
+		return !empty || m.lists[m.place].query() != ""
 	case actAttach, actBodyType:
 		return false
 	case actMethodCycle:
@@ -1194,7 +1193,7 @@ func (m *Model) hintApplies(id action) bool {
 // importFirst is true on Endpoints before any spec is imported, where enter
 // imports.
 func (m *Model) importFirst() bool {
-	return m.screen == browseScreen && m.tab == endpointsTab && !m.schemas && len(m.data.specs) == 0 && len(m.data.cases) == 0
+	return m.screen == browseScreen && m.place == endpointsPlace && !m.schemas && len(m.data.specs) == 0 && len(m.data.cases) == 0
 }
 
 // overlay dims the screen and floats the modal in its centre.

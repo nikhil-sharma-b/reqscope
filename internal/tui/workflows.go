@@ -173,17 +173,18 @@ func (m *Model) historyAction(id action) (bool, tea.Cmd) {
 		m.editRetention()
 		return true, nil
 	case actPrune:
-		m.modal = &confirmModal{title: "Remove unpinned runs?", yes: "remove", danger: true,
+		m.modal = (&choiceModal{title: "Remove unpinned runs?",
 			lines: []string{"Unpinned runs beyond the history limits are deleted.", quiet.Render("Pinned runs stay.")},
-			onYes: func(m *Model) tea.Cmd {
-				if err := project.PruneHistory(m.root); err != nil {
-					m.fail(err)
+			options: []choiceOption{{label: "Keep runs"}, {label: "Remove unpinned runs", consequence: "can't be undone", destructive: true, danger: true,
+				run: func(m *Model) tea.Cmd {
+					if err := project.PruneHistory(m.root); err != nil {
+						m.fail(err)
+						return nil
+					}
+					m.loadHistory()
+					m.ok("History trimmed")
 					return nil
-				}
-				m.loadHistory()
-				m.ok("History trimmed")
-				return nil
-			}}
+				}}}}).open()
 		return true, nil
 	case actPin, actDeleteRun, actCompare, actAttachRun:
 	default:
@@ -226,7 +227,7 @@ func (m *Model) historyAction(id action) (bool, tea.Cmd) {
 
 func (m *Model) compareByID() {
 	start := ""
-	if r, ok := m.selectedRun(); ok && m.tab == historyTab {
+	if r, ok := m.selectedRun(); ok && m.place == historyPlace {
 		start = r.ID + " "
 	}
 	m.modal = &promptModal{title: "Compare runs", label: "compare", input: newInput(start, "first-run-id second-run-id"), note: []string{"Two run IDs separated by a space."},

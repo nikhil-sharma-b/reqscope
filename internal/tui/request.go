@@ -339,7 +339,7 @@ func bodyLines(ex project.Exchange) []string {
 func (m *Model) inputKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	key := msg.String()
 	if m.screen == browseScreen {
-		l := &m.lists[m.tab]
+		l := &m.lists[m.place]
 		if !l.filtering {
 			return false, nil
 		}
@@ -408,7 +408,7 @@ func (m *Model) inputKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 
 func (m *Model) activeInput() *textInput {
 	if m.screen == browseScreen {
-		if l := &m.lists[m.tab]; l.filtering {
+		if l := &m.lists[m.place]; l.filtering {
 			return l.filter
 		}
 		return nil
@@ -429,7 +429,7 @@ func (m *Model) activeInput() *textInput {
 
 func (m *Model) inputChanged() {
 	if m.screen == browseScreen {
-		l := &m.lists[m.tab]
+		l := &m.lists[m.place]
 		l.cursor, l.offset = 0, 0
 		m.skipHeader(1)
 	} else if m.req != nil && m.req.finding {
@@ -1007,10 +1007,10 @@ func (m *Model) saveCase(d *draft, confirmed bool, then func(m *Model) tea.Cmd) 
 			for _, name := range m.scenarioNames(refs) {
 				lines = append(lines, "  "+name)
 			}
-			back := m.modal
-			m.modal = &confirmModal{title: "Change a shared request?", lines: lines, yes: "save",
-				onYes: func(m *Model) tea.Cmd { m.modal = back; return m.saveCase(d, true, then) },
-				onNo:  func(m *Model) tea.Cmd { m.modal = back; return nil }}
+			m.modal = (&choiceModal{title: "Change a shared request?", lines: lines, back: m.modal, options: []choiceOption{
+				{label: "Keep editing"},
+				{label: "Save for every scenario", run: func(m *Model) tea.Cmd { return m.saveCase(d, true, then) }},
+			}}).open()
 			return nil
 		}
 	}
@@ -1056,9 +1056,12 @@ func (m *Model) reconcile(d *draft, then func(m *Model) tea.Cmd) {
 	cancel := func(m *Model) tea.Cmd { m.modal = back; return nil }
 	current, err := project.GetCase(m.root, d.caseRes.ID)
 	if err != nil {
-		m.modal = &confirmModal{title: "Deleted on disk", lines: []string{"“" + d.title() + "” was deleted outside Reqscope.", "Save it again with your edits?"}, yes: "save again",
-			onYes: func(m *Model) tea.Cmd { m.modal = back; d.deleted = true; return m.saveCase(d, true, then) },
-			onNo:  cancel}
+		m.modal = (&choiceModal{title: "Deleted on disk", back: back, cancel: cancel,
+			lines: []string{"“" + d.title() + "” was deleted outside Reqscope.", "Saving it again keeps your edits."},
+			options: []choiceOption{
+				{label: "Keep editing", run: cancel},
+				{label: "Save it again", run: func(m *Model) tea.Cmd { d.deleted = true; return m.saveCase(d, true, then) }},
+			}}).open()
 		return
 	}
 	theirs, ours := m.summarise(current.Request), m.summarise(d.request)
@@ -1069,41 +1072,44 @@ func (m *Model) reconcile(d *draft, then func(m *Model) tea.Cmd) {
 	if changes := d.caseChanges(); len(changes) > 0 {
 		lines = append(lines, "", "Keep mine saves your edits to "+listNames(changes)+".")
 	}
-	m.modal = &confirmModal{title: "Changed on disk", lines: lines, onNo: cancel,
-		extra: []extraKey{
-			{"o", "keep mine", func(m *Model) tea.Cmd {
-				ours := d.workingCase()
-				diff := compareCaseDetails(d.caseRes.Case, ours)
-				merged := current.Case
-				if encodeDraft(d.request) != d.baseline {
-					merged.Request = ours.Request
-				}
-				if diff.name {
-					merged.Name = ours.Name
-				}
-				if diff.checks {
-					merged.Validation = ours.Validation
-				}
-				if diff.rules {
-					merged.ComparisonIgnore = ours.ComparisonIgnore
-				}
-				m.loadCase(d, current)
-				d.request, d.caseEdits = merged.Request, &merged
-				if d.request.Path == nil {
-					d.request.Path = map[string]string{}
-				}
-				m.modal = back
-				return m.saveCase(d, true, then)
-			}},
-			{"t", "take theirs", func(m *Model) tea.Cmd {
-				m.loadCase(d, current)
-				m.ok("Loaded the version on disk")
-				if then != nil {
-					return then(m)
-				}
-				return nil
-			}},
-		}}
+	keepMine := func(m *Model) tea.Cmd {
+		ours := d.workingCase()
+		diff := compareCaseDetails(d.caseRes.Case, ours)
+		merged := current.Case
+		if encodeDraft(d.request) != d.baseline {
+			merged.Request = ours.Request
+		}
+		if diff.name {
+			merged.Name = ours.Name
+		}
+		if diff.checks {
+			merged.Validation = ours.Validation
+		}
+		if diff.rules {
+			merged.ComparisonIgnore = ours.ComparisonIgnore
+		}
+		m.loadCase(d, current)
+		d.request, d.caseEdits = merged.Request, &merged
+		if d.request.Path == nil {
+			d.request.Path = map[string]string{}
+		}
+		m.modal = back
+		return m.saveCase(d, true, then)
+	}
+	takeTheirs := func(m *Model) tea.Cmd {
+		m.modal = nil
+		m.loadCase(d, current)
+		m.ok("Loaded the version on disk")
+		if then != nil {
+			return then(m)
+		}
+		return nil
+	}
+	m.modal = (&choiceModal{title: "Changed on disk", lines: lines, back: back, cancel: cancel, options: []choiceOption{
+		{label: "Keep editing", run: cancel},
+		{label: "Keep mine", tag: " — replaces the version on disk", run: keepMine},
+		{label: "Take the version on disk", consequence: "your edits are lost", destructive: true, run: takeTheirs},
+	}}).open()
 }
 
 func (m *Model) summarise(r project.RequestDraft) []string {
