@@ -23,6 +23,7 @@ type Run struct {
 	ID             string          `json:"id"`
 	CaseID         string          `json:"caseId,omitempty"`
 	Environment    string          `json:"environment"`
+	Route          string          `json:"-"`
 	StartedAt      time.Time       `json:"startedAt"`
 	InputDigest    string          `json:"inputDigest"`
 	ContractDigest string          `json:"contractDigest"`
@@ -31,6 +32,17 @@ type Run struct {
 	Request        Exchange        `json:"request"`
 	Response       Exchange        `json:"response"`
 	Pinned         bool            `json:"pinned"`
+	reopen         *RequestDraft
+	reopenOmitted  bool
+}
+
+// runRecord keeps replay inputs local to the history store. Public run
+// evidence and automated previews expose only what was sent and received.
+type runRecord struct {
+	Run
+	Route   string        `json:"route,omitempty"`
+	Reopen  *RequestDraft `json:"reopen,omitempty"`
+	Omitted bool          `json:"reopenOmitted,omitempty"`
 }
 type HistoryLimits struct {
 	PerCase  int   `json:"perCase" yaml:"perCase"`
@@ -110,7 +122,7 @@ func (c *Credentials) recordRun(root string, r Run) error {
 		r.Response.Checks[i].Message = c.Sanitize(r.Response.Checks[i].Message)
 	}
 
-	b, err := json.Marshal(r)
+	b, err := json.Marshal(runRecord{Run: r, Route: r.Route, Reopen: r.reopen, Omitted: r.reopenOmitted})
 	if err != nil {
 		return err
 	}
@@ -125,6 +137,15 @@ func History(root, caseID string, limit, offset int) (page HistoryPage, err erro
 	if limit < 1 || limit > 1000 || offset < 0 {
 		return page, Fail("invalid_input", "history limit must be 1..1000 and offset nonnegative")
 	}
+	return listHistory(root, caseID, limit, offset, false)
+}
+
+// BrowseHistory returns the run summaries in pinned-first order for local find.
+func BrowseHistory(root string) (HistoryPage, error) {
+	return listHistory(root, "", -1, 0, true)
+}
+
+func listHistory(root, caseID string, limit, offset int, pinnedFirst bool) (page HistoryPage, err error) {
 	page.Items = []Run{}
 	err = historyDB(root, func(db *sql.DB) error {
 		var e error
@@ -132,14 +153,21 @@ func History(root, caseID string, limit, offset int) (page HistoryPage, err erro
 		if e != nil {
 			return e
 		}
-		if e = db.QueryRow("SELECT COALESCE(SUM(bytes),0) FROM runs WHERE pinned=1").Scan(&page.PinnedBytes); e != nil {
+		if e = db.QueryRow("SELECT COALESCE(SUM(bytes),0) FROM runs WHERE pinned>0").Scan(&page.PinnedBytes); e != nil {
 			return e
 		}
 		page.PinnedOverLimit = page.PinnedBytes > page.Limits.MaxBytes
 		if e = db.QueryRow("SELECT COUNT(*) FROM runs WHERE (?='' OR case_id=?)", caseID, caseID).Scan(&page.Total); e != nil {
 			return e
 		}
-		rows, e := db.Query("SELECT id,case_id,pinned,evidence FROM runs WHERE (?='' OR case_id=?) ORDER BY seq DESC LIMIT ? OFFSET ?", caseID, caseID, limit, offset)
+		order := "seq DESC"
+		if pinnedFirst {
+			order = "pinned DESC, " + order
+		}
+		rows, e := db.Query(`SELECT id,case_id,pinned,
+			json_remove(CAST(evidence AS TEXT), '$.scenario', '$.request.body', '$.request.headers',
+				'$.response.body', '$.response.headers', '$.response.checks', '$.reopen', '$.reopenOmitted')
+			FROM runs WHERE (?='' OR case_id=?) ORDER BY `+order+` LIMIT ? OFFSET ?`, caseID, caseID, limit, offset)
 		if e != nil {
 			return e
 		}
@@ -149,12 +177,6 @@ func History(root, caseID string, limit, offset int) (page HistoryPage, err erro
 			if e != nil {
 				return e
 			}
-			r.Scenario = nil
-			r.Request.Body = ""
-			r.Request.Headers = nil
-			r.Response.Body = ""
-			r.Response.Headers = nil
-			r.Response.Checks = nil
 			page.Items = append(page.Items, PreviewRun(r, 0))
 		}
 		if offset+len(page.Items) < page.Total {
@@ -166,21 +188,83 @@ func History(root, caseID string, limit, offset int) (page HistoryPage, err erro
 	return
 }
 
+// LatestCaseRuns is each saved request's most recent run, keyed by its ID,
+// with its check results; bodies and headers are dropped once read, so the
+// result says how each last went without keeping the responses.
+func LatestCaseRuns(root string) (map[string]Run, error) {
+	out := map[string]Run{}
+	err := historyDB(root, func(db *sql.DB) error {
+		rows, e := db.Query("SELECT id,case_id,pinned,evidence FROM runs WHERE seq IN (SELECT MAX(seq) FROM runs WHERE case_id!='' GROUP BY case_id)")
+		if e != nil {
+			return e
+		}
+		defer rows.Close()
+		for rows.Next() {
+			r, e := scanRun(rows)
+			if e != nil {
+				return e
+			}
+			r.Scenario = nil
+			r.Request.Body, r.Request.Headers = "", nil
+			r.Response.Body, r.Response.Headers = "", nil
+			out[r.CaseID] = r
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// LatestScenarioRuns is each scenario's latest run summary, by scenario ID,
+// with its step report but without bodies or headers.
+func LatestScenarioRuns(root string) (map[string]Run, error) {
+	out := map[string]Run{}
+	err := historyDB(root, func(db *sql.DB) error {
+		rows, e := db.Query("SELECT id,case_id,pinned,evidence FROM runs WHERE case_id='' AND json_extract(CAST(evidence AS TEXT),'$.scenarioId') IS NOT NULL ORDER BY seq")
+		if e != nil {
+			return e
+		}
+		defer rows.Close()
+		for rows.Next() {
+			r, e := scanRun(rows)
+			if e != nil {
+				return e
+			}
+			if r.Scenario != nil {
+				for i := range r.Scenario.Steps {
+					r.Scenario.Steps[i].Exchange = Exchange{Status: r.Scenario.Steps[i].Exchange.Status}
+				}
+			}
+			out[r.ScenarioID] = r
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 type runScanner interface{ Scan(...any) error }
 
 func scanRun(row runScanner) (r Run, err error) {
 	var id, caseID string
-	var pinned bool
+	var pinned int
 	var b []byte
 	err = row.Scan(&id, &caseID, &pinned, &b)
 	if err != nil {
 		return
 	}
-	err = json.Unmarshal(b, &r)
+	var record runRecord
+	err = json.Unmarshal(b, &record)
+	r = record.Run
+	r.Route = record.Route
+	r.reopen = record.Reopen
+	r.reopenOmitted = record.Omitted
+	if r.Request.Body != "" && multipartExchange(r.Request) {
+		// Older records retained multipart data as text.
+		r.Request.Body, r.Request.BodyWithheld = "", true
+	}
 	r.ID = id
 	r.CaseID = caseID
 	r.Response.CaseID = caseID
-	r.Pinned = pinned
+	r.Pinned = pinned > 0
 	return
 }
 func GetRun(root, id string) (r Run, err error) {
@@ -199,10 +283,14 @@ func ChangeRun(root, id, action, caseID string) error {
 		var res sql.Result
 		var err error
 		switch action {
-		case "pin", "unpin":
-			res, err = db.Exec("UPDATE runs SET pinned=? WHERE id=?", action == "pin", id)
+		case "pin":
+			res, err = db.Exec("UPDATE runs SET pinned=(SELECT COALESCE(MAX(pinned),0)+1 FROM runs) WHERE id=?", id)
+		case "unpin":
+			res, err = db.Exec("UPDATE runs SET pinned=0 WHERE id=?", id)
 		case "delete":
 			res, err = db.Exec("DELETE FROM runs WHERE id=? AND pinned=0", id)
+		case "delete-confirmed":
+			res, err = db.Exec("DELETE FROM runs WHERE id=?", id)
 		case "associate":
 			r, e := scanRun(db.QueryRow("SELECT id,case_id,pinned,evidence FROM runs WHERE id=?", id))
 			if e != nil {
@@ -285,6 +373,7 @@ func PreviewRun(r Run, bodyBytes int) Run {
 		r.Scenario = &report
 	}
 	r.Environment = clip(r.Environment, 512)
+	r.Route = clip(r.Route, 1024)
 	r.Error = clip(r.Error, 512)
 	for _, x := range []*Exchange{&r.Request, &r.Response} {
 		x.Method = clip(x.Method, 32)
@@ -332,7 +421,9 @@ func (c *Credentials) historyRequestEvidence(p PreparedRequest, d RequestDraft, 
 				request.RetainedBytes = len(b)
 				request.Truncated = len(b) == 1<<20
 				request.Binary = !utf8.Valid(b) || strings.ContainsRune(string(b), 0) || binaryContentType(p.request.Header.Get("Content-Type"))
-				if readErr == nil && !request.Binary && !request.Truncated {
+				// Text redaction cannot identify multipart credential values or
+				// safely distinguish fields from uploaded file contents.
+				if readErr == nil && !request.Binary && !request.Truncated && !multipartExchange(request) {
 					request.Body = string(b)
 					request.BodyWithheld = false
 				}
@@ -341,4 +432,13 @@ func (c *Credentials) historyRequestEvidence(p PreparedRequest, d RequestDraft, 
 	}
 	c.sanitizeExchange(&request, used)
 	return request
+}
+
+func multipartExchange(x Exchange) bool {
+	return strings.HasPrefix(exchangeMediaType(x.Headers.Get("Content-Type")), "multipart/")
+}
+
+func exchangeMediaType(contentType string) string {
+	media, _, _ := strings.Cut(contentType, ";")
+	return strings.ToLower(strings.TrimSpace(media))
 }

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -50,8 +51,10 @@ type localCredential struct {
 	Session      bool                `json:"session"`
 }
 type SecretState struct {
-	Name       string `json:"name"`
-	Configured bool   `json:"configured"`
+	Name        string            `json:"name"`
+	Configured  bool              `json:"configured"`
+	Binding     CredentialBinding `json:"-"`
+	SessionOnly bool              `json:"-"`
 }
 
 // Credentials keeps session values and a process-lifetime redaction registry.
@@ -62,6 +65,9 @@ type Credentials struct {
 	session   map[string]string
 	known     map[string]bool
 	transient map[string]localCredential
+	// forms holds each credential's output forms by key, to name one that
+	// comes back in a response.
+	forms map[string][]string
 }
 
 func NewCredentials(store CredentialStore) *Credentials {
@@ -73,13 +79,19 @@ var secretReference = regexp.MustCompile(`\{\{secret:([a-zA-Z0-9_-]+)\}\}`)
 var secretName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 func (c *Credentials) remember(v string) {
-	if v != "" {
-		c.known[v] = true
-		b, _ := json.Marshal(v)
-		c.known[string(b[1:len(b)-1])] = true
-		c.known[url.QueryEscape(v)] = true
-		c.known[url.PathEscape(v)] = true
+	for _, form := range textForms(v) {
+		c.known[form] = true
 	}
+}
+
+// textForms are the ways v can appear in text: as is, JSON-escaped and
+// URL-escaped.
+func textForms(v string) []string {
+	if v == "" {
+		return nil
+	}
+	b, _ := json.Marshal(v)
+	return []string{v, string(b[1 : len(b)-1]), url.QueryEscape(v), url.PathEscape(v)}
 }
 func (c *Credentials) value(item localCredential) (string, error) {
 	var v string
@@ -90,7 +102,7 @@ func (c *Credentials) value(item localCredential) (string, error) {
 		v, err = c.store.Get(item.Key)
 	}
 	if err != nil || v == "" {
-		return "", Fail("access_denied", "credential is missing or OS credential service is unavailable; replace it in the TUI")
+		return "", failMissing(Missing{Kind: "credential", Name: item.Name}, "access_denied", "credential is missing or OS credential service is unavailable; replace it in the TUI")
 	}
 	c.rememberValue(item, v)
 	return v, nil
@@ -98,14 +110,107 @@ func (c *Credentials) value(item localCredential) (string, error) {
 
 // rememberValue registers every form a credential value can take in output.
 func (c *Credentials) rememberValue(item localCredential, v string) {
-	c.remember(v)
+	values := []string{v}
 	if item.Kind == "basic" {
-		c.remember(base64.StdEncoding.EncodeToString([]byte(v)))
+		values = append(values, base64.StdEncoding.EncodeToString([]byte(v)))
 		if _, password, ok := strings.Cut(v, ":"); ok {
-			c.remember(password)
+			values = append(values, password)
 		}
 	}
+	var forms []string
+	for _, value := range values {
+		c.remember(value)
+		forms = append(forms, textForms(value)...)
+	}
+	if c.forms == nil {
+		c.forms = map[string][]string{}
+	}
+	c.forms[item.Key] = forms
 }
+
+// SecretLeak is a credential sent with a request whose value came back in
+// the response, and where: "the body at $.debug.token", "the X-Debug header".
+type SecretLeak struct {
+	Name     string `json:"name"`
+	Location string `json:"location"`
+}
+
+// secretIn finds the first credential sent with the request whose value is
+// in the response, before the response is redacted.
+func (c *Credentials) secretIn(ex Exchange, used []localCredential) *SecretLeak {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var body any
+	parsed := !ex.Binary && json.Unmarshal([]byte(ex.Body), &body) == nil
+	for _, item := range used {
+		forms := c.forms[item.Key]
+		holds := func(s string) bool {
+			for _, f := range forms {
+				if strings.Contains(s, f) {
+					return true
+				}
+			}
+			return false
+		}
+		if !ex.Binary && holds(ex.Body) {
+			where := "the body"
+			if parsed {
+				if path := jsonPathTo(body, "$", holds); path != "" {
+					where += " at " + path
+				}
+			}
+			return &SecretLeak{Name: item.Name, Location: where}
+		}
+		names := make([]string, 0, len(ex.Headers))
+		for name := range ex.Headers {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			for _, v := range ex.Headers[name] {
+				if holds(v) {
+					return &SecretLeak{Name: item.Name, Location: "the " + name + " header"}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// jsonPathTo is the path of the first string in v that holds says yes to.
+func jsonPathTo(v any, path string, holds func(string) bool) string {
+	switch x := v.(type) {
+	case string:
+		if holds(x) {
+			return path
+		}
+	case []any:
+		for i, item := range x {
+			if p := jsonPathTo(item, path+"["+strconv.Itoa(i)+"]", holds); p != "" {
+				return p
+			}
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			step := "." + k
+			if !jsonIdentifier.MatchString(k) {
+				b, _ := json.Marshal(k)
+				step = "[" + string(b) + "]"
+			}
+			if p := jsonPathTo(x[k], path+step, holds); p != "" {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+var jsonIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Save is called only by interactive credential entry, never by the CLI.
 func (c *Credentials) Save(root, env string, b CredentialBinding, value string, sessionOnly bool) error {
@@ -275,7 +380,7 @@ func (c *Credentials) Inspect(root, env string) ([]SecretState, error) {
 	result := []SecretState{}
 	for name, item := range items {
 		_, err := c.value(item)
-		result = append(result, SecretState{name, err == nil})
+		result = append(result, SecretState{Name: name, Configured: err == nil, Binding: item.CredentialBinding, SessionOnly: item.Session})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result, nil
@@ -340,7 +445,7 @@ func checkSecretPosition(items map[string]localCredential, review AccessReview, 
 	for _, match := range matches {
 		item, ok := items[match[1]]
 		if !ok {
-			return Fail("access_denied", "credential reference is not configured")
+			return failMissing(Missing{Kind: "credential", Name: match[1]}, "access_denied", "credential reference is not configured")
 		}
 		data, _ := json.Marshal(item)
 		u, err := url.Parse(target)
@@ -544,12 +649,16 @@ func (c *Credentials) Refresh(root string) error {
 	// OS store lookups can take a process launch each, so they run without the
 	// registry lock: an adapter refreshing in the background must not stall
 	// Sanitize on the thread that draws the screen.
-	var stored []localCredential
+	type storedItem struct {
+		env  string
+		item localCredential
+	}
+	var stored []storedItem
 	c.mu.Lock()
-	for _, items := range a.Credentials {
+	for env, items := range a.Credentials {
 		for _, item := range items {
 			if !item.Session {
-				stored = append(stored, item)
+				stored = append(stored, storedItem{env, item})
 				continue
 			}
 			if c.session[item.Key] == "" {
@@ -562,10 +671,11 @@ func (c *Credentials) Refresh(root string) error {
 		}
 	}
 	c.mu.Unlock()
-	for _, item := range stored {
+	for _, s := range stored {
+		item := s.item
 		v, err := c.store.Get(item.Key)
 		if err != nil || v == "" {
-			return Fail("access_denied", "credential is missing or OS credential service is unavailable; replace it in the TUI")
+			return failMissing(Missing{Kind: "credential", Name: item.Name, Env: s.env}, "access_denied", "credential is missing or OS credential service is unavailable; replace it in the TUI")
 		}
 		c.mu.Lock()
 		c.rememberValue(item, v)
@@ -590,11 +700,15 @@ func (c *Credentials) Sanitize(text string) string {
 // SanitizeJSON handles JSON escapes and redacts authentication positions even
 // for server-generated values which are not in the registered-value set.
 func (c *Credentials) SanitizeJSON(raw []byte) []byte {
+	return c.sanitizeJSON(raw, false)
+}
+
+func (c *Credentials) sanitizeJSON(raw []byte, keepReferences bool) []byte {
 	var v any
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	if !json.Valid(raw) || decoder.Decode(&v) != nil {
-		return []byte(c.sanitizeTextPositions(string(raw), nil))
+		return []byte(c.sanitizeTextPositions(string(raw), nil, keepReferences))
 	}
 	var walk func(any) any
 	walk = func(v any) any {
@@ -610,17 +724,15 @@ func (c *Credentials) SanitizeJSON(raw []byte) []byte {
 			result := map[string]any{}
 			field, _ := x["name"].(string)
 			for k, item := range x {
-				if k == "value" && sensitivePosition(field) {
-					if value, ok := item.(string); ok && !secretReference.MatchString(value) {
+				sensitive := sensitivePosition(k)
+				if sensitive || k == "value" && sensitivePosition(field) {
+					value, _ := item.(string)
+					isRef := opaqueCredentialReference(value)
+					if !isRef || sensitive && !keepReferences {
 						item = "[REDACTED]"
 					}
 				}
-				if sensitivePosition(k) {
-					item = "[REDACTED]"
-				} else {
-					item = walk(item)
-				}
-				result[c.Sanitize(k)] = item
+				result[c.Sanitize(k)] = walk(item)
 			}
 			return result
 		}
@@ -656,53 +768,93 @@ func (c *Credentials) sanitizeExchange(result *Exchange, used []localCredential)
 	result.Headers = h
 	if !result.Binary {
 		media := strings.ToLower(strings.TrimSpace(strings.Split(result.Headers.Get("Content-Type"), ";")[0]))
-		trimmed := strings.TrimSpace(result.Body)
-		structured := media == "application/json" || strings.HasSuffix(media, "+json") || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
-		if structured && !json.Valid([]byte(result.Body)) {
-			result.Body = ""
-			result.BodyWithheld = true
-		} else if media == "application/xml" || media == "text/xml" || strings.HasSuffix(media, "+xml") || strings.HasPrefix(trimmed, "<") {
-			var safe bool
-			result.Body, safe = c.sanitizeXML(result.Body, used)
-			result.BodyWithheld = !safe
-		} else if media == "application/x-www-form-urlencoded" {
-			fields, err := url.ParseQuery(result.Body)
-			if err != nil {
-				result.Body = ""
-				result.BodyWithheld = true
-			} else {
-				for name, values := range fields {
-					sensitive := sensitivePosition(name)
-					for _, item := range used {
-						if strings.EqualFold(name, item.Field) {
-							sensitive = true
-						}
-					}
-					if sensitive {
-						fields[name] = []string{"[REDACTED]"}
-					} else {
-						for i, v := range values {
-							values[i] = c.Sanitize(v)
-						}
-						fields[name] = values
-					}
-				}
-				result.Body = fields.Encode()
-			}
-		} else {
-			result.Body = string(c.SanitizeJSON([]byte(result.Body)))
-			if !json.Valid([]byte(result.Body)) {
-				result.Body = c.sanitizeTextPositions(result.Body, used)
-			}
-		}
-		// Redact bound body/query field names in structured responses as well.
-		for _, item := range used {
-			if item.Field != "" {
-				result.Body = redactResponseField(result.Body, item.Field)
-			}
-		}
+		result.Body, result.BodyWithheld = c.sanitizeExchangeBody(result.Body, media, result.BodyWithheld, used, false)
 	}
 	result.Destination = c.Sanitize(result.Destination)
+	c.sanitizeContract(result.Contract, used)
+}
+
+func opaqueCredentialReference(value string) bool {
+	return value != "" && secretReference.FindString(value) == value
+}
+
+func (c *Credentials) sanitizeExchangeBody(body, media string, withheld bool, used []localCredential, keepReferences bool) (string, bool) {
+	trimmed := strings.TrimSpace(body)
+	structured := media == "application/json" || strings.HasSuffix(media, "+json") || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
+	if structured && !json.Valid([]byte(body)) {
+		return "", true
+	} else if media == "application/xml" || media == "text/xml" || strings.HasSuffix(media, "+xml") || strings.HasPrefix(trimmed, "<") {
+		var safe bool
+		body, safe = c.sanitizeXML(body, used, keepReferences)
+		withheld = !safe
+	} else if media == "application/x-www-form-urlencoded" {
+		fields, err := url.ParseQuery(body)
+		if err != nil {
+			return "", true
+		} else {
+			for name, values := range fields {
+				sensitive := sensitivePosition(name)
+				for _, item := range used {
+					if strings.EqualFold(name, item.Field) {
+						sensitive = true
+					}
+				}
+				if sensitive && !keepReferences {
+					fields[name] = []string{"[REDACTED]"}
+				} else {
+					for i, v := range values {
+						if sensitive && !opaqueCredentialReference(v) {
+							v = "[REDACTED]"
+						}
+						values[i] = c.Sanitize(v)
+					}
+					fields[name] = values
+				}
+			}
+			body = fields.Encode()
+		}
+	} else if json.Valid([]byte(body)) {
+		body = string(c.sanitizeJSON([]byte(body), keepReferences))
+		// Redact bound body/query field names in structured responses too.
+		for _, item := range used {
+			if item.Field != "" {
+				body = redactResponseField(body, item.Field)
+			}
+		}
+	} else {
+		body = c.sanitizeTextPositions(body, used, keepReferences)
+	}
+	return body, withheld
+}
+
+// sanitizeContract keeps credentials out of contract mismatches: values in
+// sensitive fields are reduced to their type, and known secrets are redacted.
+func (c *Credentials) sanitizeContract(r *ContractResult, used []localCredential) {
+	if r == nil {
+		return
+	}
+	for i := range r.Checks {
+		for j := range r.Checks[i].Mismatches {
+			m := &r.Checks[i].Mismatches[j]
+			name := m.Field[strings.LastIndexByte(m.Field, '.')+1:]
+			if k := strings.IndexByte(name, '['); k >= 0 {
+				name = name[:k]
+			}
+			sensitive := sensitivePosition(name)
+			for _, item := range used {
+				if item.Field != "" && strings.EqualFold(name, item.Field) {
+					sensitive = true
+				}
+			}
+			if sensitive && m.hidden != "" {
+				m.Actual = m.hidden
+			}
+			m.Field, m.Expected, m.Actual = c.Sanitize(m.Field), c.Sanitize(m.Expected), c.Sanitize(m.Actual)
+		}
+	}
+	for i := range r.NotValidated {
+		r.NotValidated[i].Rule = c.Sanitize(r.NotValidated[i].Rule)
+	}
 }
 func redactResponseField(body, field string) string {
 	var v any
@@ -740,7 +892,7 @@ func (c *Credentials) SanitizeError(err error) error {
 	}
 	var pe *Error
 	if errors.As(err, &pe) {
-		return &Error{Code: pe.Code, Message: c.Sanitize(pe.Message)}
+		return &Error{Code: pe.Code, Message: c.Sanitize(pe.Message), Missing: pe.Missing}
 	}
 	return errors.New(c.Sanitize(err.Error()))
 }
@@ -748,14 +900,43 @@ func (c *Credentials) SanitizeError(err error) error {
 // Plain text header-style and form-style assignments also have known positions.
 var authenticationAssignment = regexp.MustCompile(`(?im)((?:authorization|proxy-authorization|cookie|set-cookie|password|passwd|token|access_token|refresh_token|api_key|apikey|secret|client_secret)[ \t]*[:=][ \t]*)([^\r\n&]+)`)
 
-func (c *Credentials) sanitizeTextPositions(text string, used []localCredential) string {
+func (c *Credentials) sanitizeTextPositions(text string, used []localCredential, keepReferences bool) string {
 	text = c.Sanitize(text)
-	text = authenticationAssignment.ReplaceAllString(text, "${1}[REDACTED]")
+	references := map[string]string{}
+	if keepReferences {
+		// Keep the assignment matcher from mistaking the colon inside an
+		// opaque reference for a sensitive field assignment.
+		prefix := "\x00credential"
+		for strings.Contains(text, prefix) {
+			prefix += "\x00"
+		}
+		text = secretReference.ReplaceAllStringFunc(text, func(ref string) string {
+			marker := prefix + strconv.Itoa(len(references)) + "\x00"
+			references[marker] = ref
+			return marker
+		})
+	}
+	redact := func(pattern *regexp.Regexp, text string) string {
+		if len(references) == 0 {
+			return pattern.ReplaceAllString(text, "${1}[REDACTED]")
+		}
+		return pattern.ReplaceAllStringFunc(text, func(match string) string {
+			parts := pattern.FindStringSubmatch(match)
+			if _, ok := references[strings.TrimSpace(parts[2])]; ok {
+				return match
+			}
+			return parts[1] + "[REDACTED]"
+		})
+	}
+	text = redact(authenticationAssignment, text)
 	for _, item := range used {
 		if item.Field != "" {
 			position := regexp.MustCompile(`(?im)(` + regexp.QuoteMeta(item.Field) + `[ \t]*[:=][ \t]*)([^\r\n&]+)`)
-			text = position.ReplaceAllString(text, "${1}[REDACTED]")
+			text = redact(position, text)
 		}
+	}
+	for marker, ref := range references {
+		text = strings.ReplaceAll(text, marker, ref)
 	}
 	return text
 }

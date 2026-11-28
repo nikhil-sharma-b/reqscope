@@ -283,19 +283,40 @@ type ScenarioStepReport struct {
 	Exchange       Exchange `json:"exchange"`
 }
 type ScenarioReport struct {
-	TotalSteps     int                  `json:"totalSteps"`
-	StepsTruncated bool                 `json:"stepsTruncated"`
-	RunID          string               `json:"runId,omitempty"`
-	ScenarioID     string               `json:"scenarioId"`
-	Revision       string               `json:"revision"`
-	Successful     bool                 `json:"successful"`
-	Steps          []ScenarioStepReport `json:"steps"`
+	// Values holds what each passed step extracted, protected values
+	// included, so a later run can start from a failed step. It is never
+	// written out.
+	Values         map[string]map[string]string `json:"-"`
+	TotalSteps     int                          `json:"totalSteps"`
+	StepsTruncated bool                         `json:"stepsTruncated"`
+	RunID          string                       `json:"runId,omitempty"`
+	ScenarioID     string                       `json:"scenarioId"`
+	Revision       string                       `json:"revision"`
+	Successful     bool                         `json:"successful"`
+	Steps          []ScenarioStepReport         `json:"steps"`
 }
 
 // Confirm is called before each actual production send. Returning an error ends the run.
+// Progress hears each step's state as it changes. Stop is asked before each
+// step; once it says true, no further step is sent. From starts the run at a
+// step, reusing the values earlier steps passed last time from Reuse.
 type ScenarioOptions struct {
 	SendOptions
-	Confirm func(context.Context, PreparedRequest) (string, error)
+	Confirm  func(context.Context, PreparedRequest) (string, error)
+	Progress func(ScenarioProgress)
+	Stop     func() bool
+	From     string
+	Reuse    map[string]map[string]string
+}
+
+// ScenarioProgress is one step's state during a run: reused, sending,
+// passed, failed or skipped, with the response status once it has one.
+type ScenarioProgress struct {
+	Index      int
+	StepID     string
+	State      string
+	Status     int
+	DurationMS int64
 }
 
 func RunScenario(ctx context.Context, root, env, selector string, opts ScenarioOptions) (ScenarioReport, error) {
@@ -394,26 +415,68 @@ func (run *ScenarioRun) Run(ctx context.Context, root, env string, opts Scenario
 	}
 	report.RunID = newRunID()
 	values := map[string]map[string]string{}
+	report.Values = values
 	outcomes := map[string]string{}
 	stopped := false
 	cancelled := false
+	halted := false
+	progress := func(i int, state string, ex Exchange) {
+		if opts.Progress != nil {
+			opts.Progress(ScenarioProgress{Index: i, StepID: run.inputs[i].step.ID, State: state, Status: ex.Status, DurationMS: ex.DurationMS})
+		}
+	}
+	reusing := opts.From != ""
+	if reusing {
+		found := false
+		for _, input := range run.inputs {
+			found = found || input.step.ID == opts.From
+		}
+		if !found {
+			return report, Fail("not_found", "step %s is no longer in the scenario", opts.From)
+		}
+		for _, input := range run.inputs {
+			if input.step.ID == opts.From {
+				break
+			}
+			if _, ok := opts.Reuse[input.step.ID]; !ok {
+				return report, Fail("invalid_input", "step %s has no values from the last run; run all steps", input.step.ID)
+			}
+		}
+	}
 	executionStarted := false
 	var preExecutionDenial *Error
-	for _, input := range run.inputs {
+	for index, input := range run.inputs {
 		step := input.step
 		item := ScenarioStepReport{ID: step.ID, CaseID: input.source.ID, CaseRevision: input.source.Revision, Outcome: "skipped"}
 		if input.endpoint != nil {
 			b, _ := json.Marshal(input.endpoint)
 			item.ContractDigest = Digest(b)
 		}
+		if reusing && step.ID == opts.From {
+			reusing = false
+		}
+		if reusing {
+			item.Outcome, item.Reason = "reused", "values reused from the last run"
+			values[step.ID] = opts.Reuse[step.ID]
+			outcomes[step.ID] = "passed"
+			report.Steps = append(report.Steps, item)
+			progress(index, "reused", item.Exchange)
+			continue
+		}
 		if ctx.Err() != nil {
 			cancelled = true
 			stopped = true
+		}
+		if !stopped && opts.Stop != nil && opts.Stop() {
+			cancelled, halted, stopped = true, true, true
 		}
 		if stopped {
 			item.Reason = "scenario stopped after failure"
 			if cancelled {
 				item.Reason = "scenario cancelled"
+			}
+			if halted {
+				item.Reason = "not sent: stopped"
 			}
 		} else {
 			for _, binding := range step.Bindings {
@@ -427,6 +490,7 @@ func (run *ScenarioRun) Run(ctx context.Context, root, env string, opts Scenario
 			outcomes[step.ID] = "skipped"
 			report.Steps = append(report.Steps, item)
 			report.Successful = false
+			progress(index, "skipped", item.Exchange)
 			continue
 		}
 		variables := map[string]string{}
@@ -477,6 +541,7 @@ func (run *ScenarioRun) Run(ctx context.Context, root, env string, opts Scenario
 		}
 		if stepErr == nil {
 			sendOpts.CaseID = input.source.ID
+			progress(index, "sending", item.Exchange)
 			item.Exchange, stepErr = send(ctx, root, env, d, sendOpts, input.endpoint, true)
 		}
 		if item.Exchange.Transport == "completed" || item.Exchange.Transport == "failed" {
@@ -534,6 +599,10 @@ func (run *ScenarioRun) Run(ctx context.Context, root, env string, opts Scenario
 		}
 		outcomes[step.ID] = item.Outcome
 		report.Steps = append(report.Steps, item)
+		progress(index, item.Outcome, item.Exchange)
+	}
+	if halted {
+		return report, Fail("cancelled", "scenario stopped")
 	}
 	if cancelled {
 		return report, Fail("cancelled", "scenario cancelled")
@@ -558,3 +627,6 @@ func prepareScenarioRequest(root, env string, d RequestDraft, opts SendOptions, 
 	p.URL = opts.Credentials.Sanitize(p.URL)
 	return p, opts.Credentials.SanitizeError(err)
 }
+
+// Scenario is the scenario as the run snapshotted it.
+func (run *ScenarioRun) Scenario() ScenarioResource { return run.resource }

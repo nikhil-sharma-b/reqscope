@@ -1,32 +1,32 @@
- Petstore    1 Endpoints   2 Saved  3 Scenarios  4 History  5 Environments                                     ● staging
- ‹ Endpoints  PUT /pets/{petId}                                                                                         
-╭─ Request ──────────────────────────────────────────────────╮╭─ Response ───────────────────────────────────────── l ─╮
-│ ▌PUT     /pets/{petId}                                     ││                                                        │
-│   https://staging.petstore.dev/v2/pets/{petId}             ││ Nothing sent yet.                                      │
-│                                                            ││                                                        │
-│ Path ───────────────────────────────────────────────────── ││ s send this request                                    │
-│   petId   required                                         ││                                                        │
-│                                                            ││                                                        │
-│ Query ──────────────────────────────────────────────────── ││                                                        │
-│   limit   e.g. 20                                          ││                                                        │
-│   + add                                                    ││                                                        │
-│                                                            ││                                                        │
-│ Headers ────────────────────────────────────────────────── ││                                                        │
-│   + add                                                    ││                                                        │
-│                                                            ││                                                        │
-│ Body ───────────────────────────────────────────────────── ││                                                        │
-│   raw  empty                                               ││                                                        │
-│                                                            ││                                                        │
-│ Variables ──────────────────────────────────────────────── ││                                                        │
-│   + add                                                    ││                                                        │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
-│                                                            ││                                                        │
-╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
- s send   enter edit   b body   ctrl+s save   e env   esc back   : commands   space menu   ? keys                       
+ Petstore  1 Endpoints  2 History  3 Scenarios                     sends to  ● staging  https://staging.petstore.dev/v2 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ PUT     https://staging.petstore.dev/v2/pets/{petId}                                                           unsaved 
+         from the contract for PUT /pets/{petId}                                                                        
+                                                                                                                        
+╭─Request  tab › Response ────────────────────────────────╮ ╭─Response ────────────────────────────────────────────────╮
+│                                                         │ │                                                          │
+│ Path                                                    │ │ Fill petId to send.                                      │
+│ petId            required                               │ │                                                          │
+│                                                         │ │                                                          │
+│ Optional, not sent                                      │ │                                                          │
+│ limit            20  (example)                          │ │                                                          │
+│                                                         │ │                                                          │
+│ Enter on an optional row adds it.                       │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+ s send    enter edit field    tab response    esc back                                     ▲ 1 required field is empty 

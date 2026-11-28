@@ -1,0 +1,36 @@
+ petstore-api  1 Endpoints  2 History  3 Scenarios                  sends to  ● staging  https://staging.petstore.io/v2 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+╭─Endpoints 11  tab › Preview ────────────────────────────╮ ╭─GET /pets ───────────────────────────────────────────────╮
+│                                                         │ │                                                          │
+│ pets                                                    │ │ List pets                                                │
+│›  GET     /pets                List pets                │ │ Returns pets the store holds, newest first.              │
+│           Available pets only                   not run │ │                                                          │
+│           Newest 5                              not run │ │ Query                                                    │
+│   POST    /pets                Add a pet                │ │ limit            integer · default 20                    │
+│   GET     /pets/{petId}        Find pet by ID           │ │ status           available | pending | sold              │
+│   PUT     /pets/{petId}        Update a pet             │ │                                                          │
+│   DELETE  /pets/{petId}        Delete a pet             │ │ Responses                                                │
+│                                                         │ │ 200              Pet[]                                   │
+│ store                                                   │ │ 400              Invalid status value                    │
+│   GET     /store/inventory     Inventory by status      │ │                                                          │
+│   POST    /store/orders        Place an order           │ │ Enter opens a request filled in from this contract.      │
+│           Order with two pets                   not run │ │                                                          │
+│   GET     /store/orders/{orde… Find an order            │ │                                                          │
+│                                                         │ │                                                          │
+│ user                                                    │ │                                                          │
+│   POST    /user                Create a user            │ │                                                          │
+│   GET     /user/login          Log in                   │ │                                                          │
+│   GET     /user/{username}     Get a user               │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+│                                                         │ │                                                          │
+╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+ enter open request    / find    e environment    ? all keys                                                            

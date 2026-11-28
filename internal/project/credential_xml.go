@@ -9,11 +9,13 @@ import (
 
 // XML is sanitized by position, including unregistered server-created values.
 // Invalid or truncated documents are withheld rather than rendered partially.
-func (c *Credentials) sanitizeXML(body string, used []localCredential) (string, bool) {
+func (c *Credentials) sanitizeXML(body string, used []localCredential, keepReferences bool) (string, bool) {
 	decoder := xml.NewDecoder(strings.NewReader(body))
 	var buffer bytes.Buffer
 	encoder := xml.NewEncoder(&buffer)
 	hiddenDepth := 0
+	var hiddenText strings.Builder
+	complex := false
 	sensitive := func(name string) bool {
 		if sensitivePosition(name) {
 			return true
@@ -37,10 +39,11 @@ func (c *Credentials) sanitizeXML(body string, used []localCredential) (string, 
 		case xml.StartElement:
 			if hiddenDepth > 0 {
 				hiddenDepth++
+				complex = true
 				continue
 			}
 			for i, attr := range t.Attr {
-				if sensitive(attr.Name.Local) {
+				if sensitive(attr.Name.Local) && !(keepReferences && opaqueCredentialReference(attr.Value)) {
 					t.Attr[i].Value = "[REDACTED]"
 				} else {
 					t.Attr[i].Value = c.Sanitize(attr.Value)
@@ -48,10 +51,12 @@ func (c *Credentials) sanitizeXML(body string, used []localCredential) (string, 
 			}
 			token = t
 			if sensitive(t.Name.Local) {
-				if encoder.EncodeToken(token) != nil || encoder.EncodeToken(xml.CharData("[REDACTED]")) != nil {
+				if encoder.EncodeToken(token) != nil {
 					return "", false
 				}
 				hiddenDepth = 1
+				complex = false
+				hiddenText.Reset()
 				continue
 			}
 		case xml.EndElement:
@@ -60,14 +65,25 @@ func (c *Credentials) sanitizeXML(body string, used []localCredential) (string, 
 				if hiddenDepth > 0 {
 					continue
 				}
+				value := "[REDACTED]"
+				if keepReferences && !complex && opaqueCredentialReference(strings.TrimSpace(hiddenText.String())) {
+					value = c.Sanitize(hiddenText.String())
+				}
+				if encoder.EncodeToken(xml.CharData(value)) != nil {
+					return "", false
+				}
 			}
 		case xml.CharData:
 			if hiddenDepth > 0 {
+				if keepReferences && !complex {
+					hiddenText.Write(t)
+				}
 				continue
 			}
 			token = xml.CharData(c.Sanitize(string(t)))
 		default:
 			if hiddenDepth > 0 {
+				complex = true
 				continue
 			}
 		}

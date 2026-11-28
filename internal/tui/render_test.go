@@ -47,6 +47,7 @@ func fixture(t testing.TB, endpoints int) *Model {
 	m.data.specs = []project.Specification{spec}
 	m.data.specGen++
 	m.indexModules()
+	m.clampLists()
 	return m
 }
 
@@ -118,8 +119,7 @@ func TestGoldenScreens(t *testing.T) {
 		{"request-120x32", 120, 32, []string{"j", "j", "enter"}},
 		{"request-80x24", 80, 24, []string{"j", "j", "enter"}},
 		{"keys-100x30", 100, 30, []string{"?"}},
-		{"leader-120x32", 120, 32, []string{"space"}},
-		{"leader-request-120x32", 120, 32, []string{"j", "j", "enter", "space", "r"}},
+		{"too-small-60x18", 60, 18, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -147,14 +147,14 @@ func TestGoldenScreens(t *testing.T) {
 
 func TestSelectionKeepsMethodColoursAndStaysOnScreen(t *testing.T) {
 	m := fixture(t, 60)
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	for range 59 {
 		keyPress(m, "j")
 	}
 	view := m.View().Content
 	selectedLine := ""
 	for _, line := range strings.Split(view, "\n") {
-		if strings.Contains(ansi.Strip(line), "▌") {
+		if strings.Contains(ansi.Strip(line), "│› ") {
 			selectedLine = line
 		}
 	}
@@ -163,7 +163,7 @@ func TestSelectionKeepsMethodColoursAndStaysOnScreen(t *testing.T) {
 		t.Fatalf("the last endpoint is not selected on screen:\n%s", ansi.Strip(view))
 	}
 	// The band sits under each span rather than replacing their colours.
-	if !strings.Contains(selectedLine, methodStyle(e.Method).Background(selectionColor).Render(pad(e.Method, 7))) {
+	if !strings.Contains(selectedLine, selectedStyle(methodStyle(e.Method)).Render(pad(e.Method, 7))) {
 		t.Fatalf("selected row lost its method colour: %q", selectedLine)
 	}
 }
@@ -186,7 +186,7 @@ func TestFormEditsBuildTheDraft(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	dest, ok := m.destination(d)
-	if !ok || dest != "https://staging.petstore.dev/v2/pets/7/v2/{owner}" {
+	if !ok || dest != "https://staging.petstore.dev/v2/pets/7/v2/{owner}?flag=&q=two" {
 		t.Fatalf("%q %v", dest, ok)
 	}
 	m.req = d
@@ -238,81 +238,41 @@ func TestTextInputEditing(t *testing.T) {
 	}
 }
 
-func TestZoomShowsOnePaneAndEscRestoresTheSplit(t *testing.T) {
+func TestPreviewTakesFocusAndScrolls(t *testing.T) {
 	m := fixture(t, 3)
-	m.Update(tea.WindowSizeMsg{Width: 120, Height: 32})
+	var params []any
+	for i := range 20 {
+		params = append(params, map[string]any{"name": fmt.Sprintf("p%d", i), "in": "query", "schema": map[string]any{"type": "string"}})
+	}
+	m.data.specs[0].Endpoints[0].Operation["parameters"] = params
+	m.indexModules()
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
 	screen := func() string { return ansi.Strip(m.View().Content) }
-	keyPress(m, "z")
-	if s := screen(); strings.Contains(s, "╭─ Details") || !strings.Contains(s, "zoomed") {
-		t.Fatalf("browse zoom kept the details pane:\n%s", s)
-	}
-	keyPress(m, "esc")
-	if s := screen(); !strings.Contains(s, "╭─ Details") {
-		t.Fatalf("esc did not restore the split:\n%s", s)
-	}
-	for _, k := range []string{"j", "j", "enter", "l", "z"} {
-		keyPress(m, k)
-	}
-	s := screen()
-	if !strings.Contains(s, "╭─ Response") || strings.Contains(s, "╭─ Request") || !strings.Contains(s, "zoomed") {
-		t.Fatalf("request zoom did not show the response alone:\n%s", s)
-	}
-	keyPress(m, "h")
-	if s := screen(); !strings.Contains(s, "╭─ Request") || strings.Contains(s, "╭─ Response") {
-		t.Fatalf("h while zoomed did not switch to the request:\n%s", s)
-	}
-	keyPress(m, "l")
-	keyPress(m, "esc")
-	if s := screen(); !strings.Contains(s, "╭─ Request") || !strings.Contains(s, "╭─ Response") {
-		t.Fatalf("esc did not restore the request split:\n%s", s)
-	}
-	// Esc steps back the same way on both screens: the right pane hands the
-	// keys to the left one before the screen is left.
-	keyPress(m, "esc")
-	if s := screen(); !strings.Contains(s, "╭─ Request") {
-		t.Fatalf("esc from the response left the request screen:\n%s", s)
-	}
-	keyPress(m, "j")
-	if !strings.Contains(screen(), "▌") {
-		t.Fatalf("keys did not return to the request form:\n%s", screen())
-	}
-	keyPress(m, "esc")
-	if s := screen(); !strings.Contains(s, "╭─ Details") {
-		t.Fatalf("browse zoom leaked from the request screen:\n%s", s)
-	}
-}
-
-func TestDetailsTakeFocusScrollAndZoom(t *testing.T) {
-	m := fixture(t, 3)
-	m.Update(tea.WindowSizeMsg{Width: 120, Height: 12})
-	screen := func() string { return ansi.Strip(m.View().Content) }
-	keyPress(m, "l")
-	if !strings.Contains(screen(), "↓ 1–") {
-		t.Fatalf("a short window should hide part of the details:\n%s", screen())
+	keyPress(m, "tab")
+	if !strings.Contains(screen(), "1–19 of 30") {
+		t.Fatalf("a short window should hide part of the preview:\n%s", screen())
 	}
 	first := screen()
 	keyPress(m, "j")
-	if screen() == first || !strings.Contains(screen(), "1/3") {
-		t.Fatalf("j should scroll the details and leave the selection alone:\n%s", screen())
+	if screen() == first {
+		t.Fatalf("j should scroll the preview:\n%s", screen())
 	}
-	keyPress(m, "z")
-	if s := screen(); strings.Contains(s, "╭─ Endpoints") || !strings.Contains(s, "╭─ Details") {
-		t.Fatalf("zoom should show the details alone:\n%s", s)
+	if e, _ := m.selectedEndpoint(); e.Method != "GET" {
+		t.Fatalf("j in the preview moved the selection: %+v", e)
 	}
-	keyPress(m, "esc")
 	keyPress(m, "esc")
 	keyPress(m, "j")
-	if !strings.Contains(screen(), "2/3") {
-		t.Fatalf("esc should return the keys to the list:\n%s", screen())
+	if e, _ := m.selectedEndpoint(); e.Method != "POST" {
+		t.Fatalf("esc should return the keys to the list: %+v", e)
 	}
-	// Narrow windows show the details on their own.
+	// Narrow windows show the preview on its own.
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	keyPress(m, "l")
-	if s := screen(); strings.Contains(s, "╭─ Endpoints") || !strings.Contains(s, "POST  /pets") {
-		t.Fatalf("narrow details should replace the list:\n%s", s)
+	keyPress(m, "tab")
+	if s := screen(); strings.Contains(s, "╭─Endpoints") || !strings.Contains(s, "POST /pets  tab › Endpoints") {
+		t.Fatalf("narrow preview should replace the list:\n%s", s)
 	}
-	keyPress(m, "h")
-	if !strings.Contains(screen(), "╭─ Endpoints") {
-		t.Fatalf("h should return to the list:\n%s", screen())
+	keyPress(m, "tab")
+	if !strings.Contains(screen(), "╭─Endpoints") {
+		t.Fatalf("tab should return to the list:\n%s", screen())
 	}
 }

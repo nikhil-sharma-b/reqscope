@@ -2,6 +2,7 @@ package project
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -152,6 +153,24 @@ func ReviewScenarioExtractions(root, env, selector string) (ExtractionReview, er
 	}
 	return result, nil
 }
+
+// ScenarioLoginsApproved reports whether the scenario's protected login
+// values may be used in env: approved as they are now, or none to approve.
+func ScenarioLoginsApproved(root, env, selector string) (bool, error) {
+	run, err := SnapshotScenario(root, selector)
+	if err != nil {
+		return false, err
+	}
+	if err := run.checkExtractionApproval(root, env); err != nil {
+		var e *Error
+		if errors.As(err, &e) && e.Code == "access_denied" {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 func (run *ScenarioRun) checkExtractionApproval(root, env string) error {
 	s, err := Load(root)
 	if err != nil {

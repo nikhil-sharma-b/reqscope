@@ -14,91 +14,131 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// previewCache keeps the one preview that is costly to render: a schema's
-// YAML, or an endpoint's body samples.
+// previewCache keeps the one preview that is costly to render: an
+// endpoint's body samples.
 type previewCache struct {
 	key     string
-	lines   []string
 	samples map[string][]string
 }
 
 func (m *Model) browseView(width, height int) []string {
-	title := tabNames[m.tab]
-	if m.tab == endpointsTab && m.schemas {
+	title := placeNames[m.place]
+	if m.place == endpointsPlace && m.schemas {
 		title = "Schemas"
 	}
-	zoomed := m.zoom[browseScreen]
-	// One pane at a time when zoomed or narrow: whichever has the keys.
-	if width < 96 || zoomed {
-		note := ""
-		if m.listLen() > 0 {
-			note = m.paneNote(m.detailFocus, true)
+	// Endpoints keeps its preview pane with nothing to show once a find
+	// matches nothing, so the person sees the find, not a missing pane.
+	hasPreview := m.listLen() > 0 || m.place == endpointsPlace && !m.importFirst()
+	list := func(w int, focused bool) []string {
+		lines := m.listView(w-3, height-2, focused)
+		l := &m.lists[m.place]
+		other := ""
+		if hasPreview && m.place != historyPlace && !(m.place == endpointsPlace && m.schemas) {
+			other = m.otherPane("Preview")
 		}
-		if !m.detailFocus && m.listLen() > 0 {
-			note = m.position() + "  " + note
-		}
-		if zoomed {
-			note = quiet.Render("zoomed  ") + note
-		}
+		return drawPane(pane{title: title, count: m.paneCount(), other: other, lines: lines,
+			scroll: scrollInfo{l.offset, l.page, m.listLen()}, focused: focused, flush: true}, w, height)
+	}
+	preview := func(w int, focused bool) []string {
+		body, scroll := m.detailLines(w-4, height-2)
+		return drawPane(pane{title: m.previewTitle(), other: m.otherPane(title), lines: body, scroll: scroll, focused: focused}, w, height)
+	}
+	if m.place == historyPlace {
+		return m.historyView(width, height)
+	}
+	// Schemas are a list to pick from; each opens in the contract viewer.
+	if m.place == endpointsPlace && m.schemas {
+		return list(width, true)
+	}
+	// Below the split width one pane shows at a time: whichever has focus.
+	// Scenarios are short, so their steps show under the list instead (N8).
+	if width < splitWidth && m.place == scenariosPlace && !m.detailFocus && m.listLen() > 0 {
+		top := min(height/2, m.listLen()+4)
+		listLines := m.listView(width-3, top-2, true)
+		l := &m.lists[m.place]
+		upper := drawPane(pane{title: title, count: m.paneCount(), lines: listLines,
+			scroll: scrollInfo{l.offset, l.page, m.listLen()}, focused: true, flush: true}, width, top)
+		body, _ := m.detailLines(width-4, height-top-2)
+		return append(upper, drawPane(pane{title: m.previewTitle(), lines: body}, width, height-top)...)
+	}
+	if width < splitWidth {
 		if m.detailFocus {
-			body, foot := m.detailLines(width-4, height-2)
-			return framed(body, "Details", note, foot, width, height, true)
+			return preview(width, true)
 		}
-		return frame(m.listView(width-4, height-2), title, note, width, height, true)
+		return list(width, true)
 	}
-	listWidth := max(44, width*46/100)
-	previewWidth := width - listWidth
-	listNote, detailNote := m.position(), ""
-	if m.detailFocus {
-		listNote = m.paneNote(true, false) + " " + listNote
-	} else if m.listLen() > 0 {
-		detailNote = m.paneNote(false, false)
+	left, right := split(width)
+	return join(height, list(left, !m.detailFocus), block(nil, 1, height), preview(right, m.detailFocus))
+}
+
+// paneCount follows the list's title: how many it holds, and during a find
+// on Endpoints how many of them match.
+func (m *Model) paneCount() string {
+	n := strconv.Itoa(m.listCount())
+	if m.place == historyPlace && m.lists[historyPlace].query() != "" {
+		return n + " of " + strconv.Itoa(len(m.history))
 	}
-	list := frame(m.listView(listWidth-4, height-2), title, listNote, listWidth, height, !m.detailFocus)
-	body, foot := m.detailLines(previewWidth-4, height-2)
-	preview := framed(body, "Details", detailNote, foot, previewWidth, height, m.detailFocus)
-	return join(height, list, preview)
+	if m.place == endpointsPlace && !m.schemas && m.lists[endpointsPlace].query() != "" {
+		return n + " of " + strconv.Itoa(m.unfilteredCount())
+	}
+	return n
+}
+
+// previewTitle names what the preview shows: on Endpoints the selected
+// endpoint or saved request.
+func (m *Model) previewTitle() string {
+	if m.place == endpointsPlace && !m.schemas {
+		if e, ok := m.selectedEndpoint(); ok {
+			return e.Method + " " + e.Path
+		}
+		if c, ok := m.selectedCase(); ok {
+			return c.Name
+		}
+		return ""
+	}
+	return "Preview"
 }
 
 // detailLines is the preview scrolled to where the person left it, and the
-// scroll position for the frame.
-func (m *Model) detailLines(width, height int) ([]string, string) {
+// scroll position for the pane.
+func (m *Model) detailLines(width, height int) ([]string, scrollInfo) {
 	lines := m.previewLines(width)
 	m.detailScroll = max(0, min(m.detailScroll, len(lines)-height))
-	return lines[m.detailScroll:], scrollPos(m.detailScroll, height, len(lines))
+	return lines[m.detailScroll:], scrollInfo{m.detailScroll, height, len(lines)}
 }
 
-// previewLines describes the selection in full on wide screens.
+// previewLines describes the selection in full on wide screens, a blank
+// row under the pane's title first.
 func (m *Model) previewLines(width int) []string {
+	if lines := m.previewContent(width); len(lines) > 0 {
+		return append([]string{""}, lines...)
+	}
+	return nil
+}
+
+// previewContent is what the preview says about the selection: an
+// endpoint's contract, a saved request or a scenario.
+func (m *Model) previewContent(width int) []string {
 	if m.listLen() == 0 {
+		if m.place == endpointsPlace && !m.schemas && !m.importFirst() {
+			return []string{quiet.Render("Nothing selected.")}
+		}
 		return nil
 	}
-	switch m.tab {
-	case endpointsTab:
+	switch m.place {
+	case endpointsPlace:
 		if m.schemas {
-			if r, ok := m.selectedSchema(); ok {
-				return m.schemaPreview(r, width)
-			}
 			return nil
 		}
 		if e, ok := m.selectedEndpoint(); ok {
 			return m.endpointPreview(e, width)
 		}
-	case savedTab:
 		if c, ok := m.selectedCase(); ok {
 			return m.casePreview(c, width)
 		}
-	case scenariosTab:
+	case scenariosPlace:
 		if s, ok := m.selectedScenario(); ok {
 			return m.scenarioPreview(s, width)
-		}
-	case historyTab:
-		if r, ok := m.selectedRun(); ok {
-			return m.runPreview(r, width)
-		}
-	case envTab:
-		if e, ok := m.selectedEnv(); ok {
-			return m.envPreview(e, width)
 		}
 	}
 	return nil
@@ -111,14 +151,16 @@ func wrap(text string, width int) []string {
 	return strings.Split(ansi.Wrap(text, max(1, width), " /-"), "\n")
 }
 
-func section(title string) string { return accentBold.Render(title) }
+// section names a group of rows, muted: the rows carry the content.
+func section(title string) string { return quiet.Render(title) }
 
 // param is one contract input, read from either OpenAPI generation.
 type param struct {
-	name, in, kind string
-	required       bool
-	example        any
-	description    string
+	name, in, kind    string
+	enum              []string
+	required          bool
+	example, fallback any
+	description       string
 }
 
 func endpointParams(e project.Endpoint) []param {
@@ -146,6 +188,14 @@ func endpointParams(e project.Endpoint) []param {
 				if x.example == nil {
 					x.example = schema["example"]
 				}
+				x.fallback = schema["default"]
+			}
+			values, _ := p["enum"].([]any)
+			if schema != nil && values == nil {
+				values, _ = schema["enum"].([]any)
+			}
+			for _, v := range values {
+				x.enum = append(x.enum, exampleText(v))
 			}
 			if x.in == "body" {
 				continue
@@ -173,36 +223,63 @@ func exampleText(v any) string {
 	return string(b)
 }
 
+// paramPlaces orders an endpoint's inputs the way a request is read.
+var paramPlaces = []struct{ in, title string }{{"path", "Path"}, {"query", "Query"}, {"header", "Headers"}, {"cookie", "Cookies"}}
+
 func (m *Model) endpointPreview(e project.EndpointMatch, width int) []string {
-	lines := []string{methodStyle(e.Method).Render(e.Method) + "  " + styledPath(e.Path, bold)}
+	var lines []string
 	if e.Summary != "" {
-		lines = append(lines, wrap(e.Summary, width)...)
+		for _, line := range wrap(e.Summary, width) {
+			lines = append(lines, bold.Render(line))
+		}
 	}
 	if desc, _ := e.Operation["description"].(string); desc != "" && desc != e.Summary {
 		for _, line := range wrap(strings.TrimSpace(desc), width) {
 			lines = append(lines, quiet.Render(line))
 		}
 	}
-	if params := endpointParams(e.Endpoint); len(params) > 0 {
-		lines = append(lines, "", section("Parameters"))
-		nameWidth := 0
-		for _, p := range params {
-			nameWidth = max(nameWidth, ansi.StringWidth(p.name))
+	if len(m.data.specs) > 1 {
+		lines = append(lines, quiet.Render(clip("From "+m.moduleName(e.ModuleID)+" · "+m.sourcePlace(e.Source), width)))
+	}
+	if deprecated, _ := e.Operation["deprecated"].(bool); deprecated {
+		lines = append(lines, quiet.Render("Deprecated: it still opens and sends."))
+	}
+	if spec := m.specByID(e.SourceID); spec != nil {
+		if notes := endpointNotes(spec.Diagnostics, e.Endpoint); len(notes) > 0 {
+			lines = append(lines, "", warnStyle.Render("▲ Partly supported: ")+partlySupported(notes))
+			lines = append(lines, quiet.Render("You can still open and send it."))
 		}
-		nameWidth = min(nameWidth, 24)
+	}
+	params := endpointParams(e.Endpoint)
+	for _, place := range paramPlaces {
+		var rows []string
 		for _, p := range params {
-			spans := []span{plain(pad(p.name, nameWidth)), plain("  "), sp(pad(p.in, 6), quiet), plain(" "), sp(pad(p.kind, 8), quiet)}
+			if p.in != place.in {
+				continue
+			}
+			var facts []string
+			if len(p.enum) > 0 {
+				facts = append(facts, strings.Join(p.enum, " | "))
+			} else if p.kind != "" {
+				facts = append(facts, p.kind)
+			}
 			if p.required {
-				spans = append(spans, plain(" "), sp("required", accent))
+				facts = append(facts, "required")
+			}
+			if d := exampleText(p.fallback); d != "" {
+				facts = append(facts, "default "+d)
 			}
 			if ex := exampleText(p.example); ex != "" {
-				spans = append(spans, plain("  "), sp("e.g. "+ex, quiet))
+				facts = append(facts, "e.g. "+ex)
 			}
-			lines = append(lines, row(spans, width, false))
+			rows = append(rows, row([]span{sp(pad(p.name, fieldLabel)+" ", quiet), plain(strings.Join(facts, " · "))}, width, false))
+		}
+		if len(rows) > 0 {
+			lines = append(append(lines, "", section(place.title)), rows...)
 		}
 	}
 	if body := requestBody(e.Endpoint); body != "" {
-		lines = append(lines, "", section("Body"), body)
+		lines = append(lines, "", section("Body")+"  "+body)
 		for _, line := range m.endpointSamples(e.Endpoint)[requestSampleKey] {
 			lines = append(lines, quiet.Render(clip(line, width)))
 		}
@@ -217,26 +294,35 @@ func (m *Model) endpointPreview(e project.EndpointMatch, width int) []string {
 		for _, code := range codes {
 			r, _ := responses[code].(map[string]any)
 			desc, _ := r["description"].(string)
-			n, _ := strconv.Atoi(code)
-			style := statusStyle(n)
-			if n == 0 {
-				style = quiet
-			}
-			lines = append(lines, row([]span{sp(pad(code, 8), style), plain(desc)}, width, false))
+			lines = append(lines, row([]span{sp(pad(code, fieldLabel)+" ", quiet), plain(desc)}, width, false))
 			for _, line := range m.endpointSamples(e.Endpoint)[code] {
-				lines = append(lines, quiet.Render(clip("        "+line, width)))
+				lines = append(lines, quiet.Render(clip(strings.Repeat(" ", fieldLabel+1)+line, width)))
 			}
 		}
 	}
-	lines = append(lines, "")
-	if len(e.Tags) > 0 {
-		lines = append(lines, quiet.Render("Tags       ")+strings.Join(e.Tags, ", "))
+	return append(lines, "", quiet.Render(clip("Enter opens a request filled in from this contract.", width)))
+}
+
+// partlySupported says in a few words what Reqscope does not check about an
+// endpoint: the schema features it shows but does not validate, or the
+// importer's own words for anything else.
+func partlySupported(notes []string) string {
+	var keywords, other []string
+	seen := map[string]bool{}
+	for _, d := range notes {
+		if path, ok := strings.CutPrefix(d, unsupportedNote); ok {
+			if k := path[strings.LastIndex(path, "/")+1:]; !seen[k] {
+				seen[k] = true
+				keywords = append(keywords, k)
+			}
+			continue
+		}
+		other = append(other, d)
 	}
-	if id, _ := e.Operation["operationId"].(string); id != "" {
-		lines = append(lines, quiet.Render("Operation  ")+id)
+	if len(keywords) > 0 {
+		return "responses are not checked against " + strings.Join(keywords, ", ") + "."
 	}
-	lines = append(lines, quiet.Render("From       ")+quiet.Render(m.moduleName(e.ModuleID)+"  "+filepath.Base(e.Source)))
-	return lines
+	return other[0]
 }
 
 func requestBody(e project.Endpoint) string {
@@ -271,15 +357,6 @@ func toYAML(v any) []byte {
 	_ = enc.Encode(v)
 	_ = enc.Close()
 	return []byte(b.String())
-}
-
-func (m *Model) schemaYAML(r schemaRow) []string {
-	key := fmt.Sprintf("%d|%s|%s", m.data.specGen, r.spec.ID, r.schema.ID)
-	if m.preview.key != key {
-		b := toYAML(r.schema.Definition)
-		m.preview = previewCache{key: key, lines: strings.Split(strings.TrimRight(m.credentials.Sanitize(string(b)), "\n"), "\n")}
-	}
-	return m.preview.lines
 }
 
 // maxSampleLines keeps a large sample from pushing the rest of the details
@@ -324,14 +401,6 @@ func (m *Model) sampleLines(v any) []string {
 	return lines
 }
 
-func (m *Model) schemaPreview(r schemaRow, width int) []string {
-	lines := []string{bold.Render(r.schema.Name), quiet.Render(m.moduleName(r.spec.ModuleID)), ""}
-	for _, line := range m.schemaYAML(r) {
-		lines = append(lines, yamlLine(line))
-	}
-	return lines
-}
-
 // yamlLine colours a key the way JSON keys are coloured in responses.
 func yamlLine(line string) string {
 	trimmed := strings.TrimLeft(line, " -")
@@ -342,35 +411,116 @@ func yamlLine(line string) string {
 	return line
 }
 
+// casePreview summarises a saved request: where it goes, the file that
+// keeps it, its checks and how it last went.
 func (m *Model) casePreview(c project.CaseResource, width int) []string {
 	method, path := m.caseRoute(c.Request)
-	lines := []string{bold.Render(c.Name), methodStyle(method).Render(method) + "  " + styledPath(path, lipglossPlain)}
-	if c.Request.Module != "" {
+	var query []string
+	for _, f := range c.Request.Query {
+		query = append(query, f.Name+"="+f.Value)
+	}
+	if len(query) > 0 {
+		path += "?" + strings.Join(query, "&")
+	}
+	lines := []string{clip(methodStyle(method).Render(method)+" "+styledPath(path, lipglossPlain), width),
+		quiet.Render(clip("cases/"+c.ID+".yaml", width))}
+	if c.Request.Module != "" && c.Request.EndpointID == "" {
 		lines = append(lines, quiet.Render("API  ")+m.moduleName(c.Request.Module))
 	}
 	if d := m.drafts["case:"+c.ID]; d != nil && d.dirty() {
-		lines = append(lines, warnStyle.Render("Edited and not saved yet"))
+		lines = append(lines, warnStyle.Render("● Edited and not saved yet"))
+		c.Case = d.workingCase()
 	}
-	lines = append(lines, "")
-	lines = append(lines, fieldLines("Query", c.Request.Query, "=", width)...)
-	lines = append(lines, fieldLines("Headers", c.Request.Headers, ": ", width)...)
-	if c.Request.Body != "" || c.Request.BodyFile != "" || len(c.Request.Form) > 0 {
-		lines = append(lines, section("Body")+"  "+quiet.Render(bodyLabel(c.Request.BodyType)))
-		for i, line := range bodyPreview(c.Request, width) {
-			if i >= 8 {
-				break
-			}
-			lines = append(lines, line)
+	if checks := caseChecks(c.Validation); len(checks) > 0 {
+		lines = append(lines, "", section("Checks"))
+		labelWidth := 0
+		for _, ch := range checks {
+			labelWidth = max(labelWidth, ansi.StringWidth(ch[0]))
 		}
-		lines = append(lines, "")
+		labelWidth = min(labelWidth, 24)
+		for _, ch := range checks {
+			lines = append(lines, row([]span{plain(pad(ch[0], labelWidth)), plain("  "), sp(ch[1], quiet)}, width, false))
+		}
 	}
-	if assertions, ok := c.Validation["assertions"].([]any); ok && len(assertions) > 0 {
-		lines = append(lines, quiet.Render("Checks     ")+fmt.Sprintf("%d", len(assertions)))
+	lines = append(lines, "", section("Last run"))
+	if r, ok := m.data.caseRuns[c.ID]; ok {
+		verdict := okStyle.Render("✓ passed")
+		switch n := failedChecks(r.Response.Checks); {
+		case n > 0:
+			verdict = badStyle.Render(fmt.Sprintf("✕ %d check%s failed", n, plural(n, "", "s")))
+		case r.Outcome == "failed":
+			verdict = badStyle.Render("✕ failed")
+		}
+		facts := ago(r.StartedAt, m.clock())
+		if r.Response.Status != 0 {
+			facts += fmt.Sprintf(" · %d ms", r.Response.DurationMS)
+		}
+		lines = append(lines, verdict+"  "+quiet.Render(facts))
+	} else {
+		lines = append(lines, quiet.Render("Not run yet."))
+	}
+	if ignored := ignoredFields(c.ComparisonIgnore); len(ignored) > 0 {
+		lines = append(lines, "", clip(quiet.Render("ignored  ")+strings.Join(ignored, ", "), width))
 	}
 	if names := m.caseUsers(c.ID); len(names) > 0 {
-		lines = append(lines, quiet.Render("Used by    ")+strings.Join(names, ", "))
+		lines = append(lines, clip(quiet.Render("Used by  ")+strings.Join(names, ", "), width))
 	}
-	return lines
+	hint := "Enter opens it to edit."
+	if k := m.keys.key(actRunCase); k != "" {
+		hint += " " + k + " runs it as saved."
+	}
+	return append(lines, "", quiet.Render(clip(hint, width)))
+}
+
+// caseChecks lists a saved request's checks as what they look at and what
+// they expect.
+func caseChecks(validation map[string]any) [][2]string {
+	var out [][2]string
+	if on, _ := validation["responseSchema"].(bool); on {
+		out = append(out, [2]string{"response", "matches the contract"})
+	}
+	items, _ := validation["assertions"].([]any)
+	for _, item := range items {
+		a, _ := item.(map[string]any)
+		out = append(out, assertionCheck(a))
+	}
+	return out
+}
+
+// assertionCheck is one check as its subject and what it expects.
+func assertionCheck(a map[string]any) [2]string {
+	kind, _ := a["kind"].(string)
+	name, _ := a["name"].(string)
+	pointer, _ := a["pointer"].(string)
+	if path, ok := a["path"].(string); ok {
+		pointer = path
+	}
+	if pointer == "" {
+		pointer = "$"
+	}
+	value := exampleText(a["value"])
+	switch kind {
+	case "status-equals":
+		return [2]string{"status", "= " + value}
+	case "status-range":
+		return [2]string{"status", exampleText(a["min"]) + "–" + exampleText(a["max"])}
+	case "header-present":
+		return [2]string{name, "present"}
+	case "header-equals":
+		return [2]string{name, "= " + value}
+	case "header-contains":
+		return [2]string{name, "contains " + value}
+	case "json-present":
+		return [2]string{pointer, "present"}
+	case "json-equals":
+		if raw, ok := a["valueJSON"].(string); ok {
+			if err := json.Unmarshal([]byte(raw), &value); err != nil || raw == "null" {
+				value = raw
+			}
+		}
+		return [2]string{pointer, "= " + value}
+	}
+	return [2]string{kind, value}
 }
 
 func fieldLines(title string, fields []project.RequestField, sep string, width int) []string {
@@ -409,76 +559,9 @@ func (m *Model) scenarioNames(refs []string) []string {
 }
 
 func (m *Model) scenarioPreview(s project.ScenarioResource, width int) []string {
-	mode := "Stops at the first failed step"
-	if s.ContinueOnFailure {
-		mode = "Runs every step, even after a failure"
-	}
-	lines := []string{bold.Render(s.Name), quiet.Render(mode), "", section("Steps")}
-	for i, step := range s.Steps {
-		name := step.CaseID
-		for _, c := range m.data.cases {
-			if c.ID == step.CaseID {
-				name = c.Name
-			}
-		}
-		lines = append(lines, row([]span{sp(fmt.Sprintf("%2d  ", i+1), quiet), sp(step.ID, bold), plain("  "), plain(name)}, width, false))
-		var notes []string
-		for name, b := range step.Bindings {
-			notes = append(notes, "uses "+b.StepID+"."+b.Extract+" as "+name)
-		}
-		for name := range step.Extracts {
-			notes = append(notes, "keeps "+name)
-		}
-		for name := range step.SecretExtracts {
-			notes = append(notes, "keeps protected "+name)
-		}
-		sort.Strings(notes)
-		for _, n := range notes {
-			lines = append(lines, quiet.Render("      "+clip(n, width-6)))
-		}
-	}
-	if len(s.Steps) == 0 {
-		lines = append(lines, quiet.Render("No steps yet."))
-	}
-	return lines
-}
-
-func (m *Model) runPreview(r project.Run, width int) []string {
-	if r.ScenarioID != "" {
-		lines := []string{bold.Render(m.scenarioName(r.ScenarioID)), outcomeStyle(r.Outcome).Render(r.Outcome), quiet.Render(r.StartedAt.Local().Format("Jan 02 15:04:05") + "  " + m.envName(r.Environment))}
-		if r.Error != "" {
-			lines = append(lines, "", badStyle.Render(clip(r.Error, width)))
-		}
-		return lines
-	}
-	ex := r.Response
-	lines := []string{}
-	if ex.Status != 0 {
-		lines = append(lines, statusBadge(ex.Status, statusText(ex.Status))+"  "+quiet.Render(fmt.Sprintf("%d ms  %s", ex.DurationMS, humanBytes(ex.RetainedBytes))))
-	} else {
-		lines = append(lines, outcomeStyle(r.Outcome).Render(r.Outcome))
-	}
-	lines = append(lines, methodStyle(ex.Method).Render(ex.Method)+"  "+clip(ex.Destination, width-len(ex.Method)-2))
-	lines = append(lines, quiet.Render(r.StartedAt.Local().Format("Jan 02 15:04:05")+"  "+m.envName(r.Environment)))
-	if r.Pinned {
-		lines = append(lines, accent.Render("◆ pinned"))
-	}
-	if r.Error != "" {
-		lines = append(lines, "")
-		for _, line := range wrap(r.Error, width) {
-			lines = append(lines, badStyle.Render(line))
-		}
-	}
-	if ex.Body != "" && !ex.Binary && !ex.BodyWithheld {
-		lines = append(lines, "")
-		for i, line := range bodyLines(ex) {
-			if i >= 40 {
-				break
-			}
-			lines = append(lines, jsonLine(line))
-		}
-	}
-	return lines
+	lines := []string{quiet.Render(clip(scenarioFile(s.ID), width)), ""}
+	lines = append(lines, m.scenarioStepLines(s.Scenario, width)...)
+	return append(lines, "", quiet.Render(clip("Enter opens the steps. "+m.keyName(actRunScenario)+" runs every step in order.", width)))
 }
 
 func (m *Model) envName(id string) string {
@@ -486,49 +569,6 @@ func (m *Model) envName(id string) string {
 		return e.Name
 	}
 	return id
-}
-
-func (m *Model) envPreview(e project.Resource, width int) []string {
-	title := bold.Render(e.Name)
-	if e.Classification == "production" {
-		title = delStyle.Render(e.Name) + quiet.Render("  production: every send asks first")
-	}
-	lines := []string{title}
-	if e.ID == m.data.activeEnv {
-		lines = append(lines, okStyle.Render("● requests go here"))
-	} else {
-		lines = append(lines, quiet.Render("Not in use. Press ")+accentBold.Render(m.keyName(actUseEnv))+quiet.Render(" to send requests here."))
-	}
-	lines = append(lines, "", section("Base URLs"))
-	modules := m.envModules(e.Environment)
-	if len(modules) == 0 {
-		lines = append(lines, quiet.Render("None yet. Press enter to add one."))
-	}
-	nameWidth := 0
-	for _, id := range modules {
-		nameWidth = max(nameWidth, ansi.StringWidth(m.moduleName(id)))
-	}
-	nameWidth = min(nameWidth, 24)
-	for _, id := range modules {
-		value := e.BaseURLs[id]
-		cell := sp(value, lipglossPlain)
-		if value == "" {
-			cell = sp("not set", warnStyle)
-		}
-		lines = append(lines, row([]span{plain("  " + pad(m.moduleName(id), nameWidth) + "  "), cell}, width, false))
-	}
-	if len(e.Variables) > 0 {
-		lines = append(lines, "", section("Variables"))
-		names := make([]string, 0, len(e.Variables))
-		for name := range e.Variables {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			lines = append(lines, clip("  "+name+quiet.Render(" = ")+e.Variables[name], width))
-		}
-	}
-	return lines
 }
 
 // envModules lists every API the environment should have a base URL for:
@@ -551,32 +591,37 @@ func (m *Model) envModules(e project.Environment) []string {
 }
 
 func (m *Model) openSelection() tea.Cmd {
-	switch m.tab {
-	case endpointsTab:
+	if m.importFirst() {
+		m.startImport("")
+		return nil
+	}
+	switch m.place {
+	case endpointsPlace:
 		if m.schemas {
 			if r, ok := m.selectedSchema(); ok {
-				m.modal = m.contractViewer(r.schema.Name, r.schema, r.spec)
+				m.openSchemaPage(r)
 			}
 			return nil
 		}
-		if e, ok := m.selectedEndpoint(); ok {
+		if e, ok := m.selectedEndpoint(); ok && m.detailFocus {
+			// Enter in the focused preview reads the whole contract.
+			m.openEndpointContract(e)
+		} else if ok {
 			m.openEndpoint(e)
-		}
-	case savedTab:
-		if c, ok := m.selectedCase(); ok {
+		} else if c, ok := m.selectedCase(); ok {
 			m.openCase(c)
 		}
-	case scenariosTab:
+	case scenariosPlace:
 		if s, ok := m.selectedScenario(); ok {
-			return m.editScenario(s)
+			m.openScenarioEditor(s)
+		} else if len(m.data.scenarios) == 0 {
+			m.newScenario()
 		}
-	case historyTab:
-		if r, ok := m.selectedRun(); ok {
+	case historyPlace:
+		if len(m.marked) == 2 {
+			m.showComparison(m.marked[0], m.marked[1])
+		} else if r, ok := m.selectedRun(); ok {
 			m.viewRun(r)
-		}
-	case envTab:
-		if e, ok := m.selectedEnv(); ok {
-			m.editEnv(e, false)
 		}
 	}
 	return nil
@@ -587,33 +632,25 @@ func (m *Model) endpointAction(id action) (bool, tea.Cmd) {
 	case actImport:
 		m.startImport("")
 	case actContract:
-		if m.schemas {
-			if r, ok := m.selectedSchema(); ok {
-				m.modal = m.contractViewer(r.schema.Name, r.schema, r.spec)
-			}
+		if r, ok := m.selectedSchema(); ok && m.schemas {
+			m.openSchemaPage(r)
 		} else if e, ok := m.selectedEndpoint(); ok {
-			m.modal = m.contractViewer(e.Method+" "+e.Path, e.Endpoint, m.specByID(e.SourceID))
+			m.openEndpointContract(e)
+		} else {
+			m.say("Select an endpoint to view its contract")
 		}
 	case actNewRequest:
 		m.newRequest()
-	case actMethod:
-		methods := []string{"", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
-		for i, method := range methods {
-			if method == m.methodFilter {
-				m.methodFilter = methods[(i+1)%len(methods)]
-				break
-			}
-		}
-		m.lists[endpointsTab].cursor, m.lists[endpointsTab].offset = 0, 0
-		m.skipHeader(1)
-	case actGroup:
-		m.groupByTag = !m.groupByTag
-		m.lists[endpointsTab].cursor, m.lists[endpointsTab].offset = 0, 0
-		m.skipHeader(1)
 	case actSchemas:
-		m.schemas = !m.schemas
-		m.lists[endpointsTab] = listState{}
-		m.skipHeader(1)
+		if len(m.data.specs) == 0 {
+			m.say("Import an API first")
+			return true, nil
+		}
+		m.goToPlace(endpointsPlace)
+		if !m.schemas {
+			m.endpointList, m.schemas = m.lists[endpointsPlace], true
+			m.lists[endpointsPlace] = listState{}
+		}
 	case actCopyURL, actCopyPath:
 		e, ok := m.selectedEndpoint()
 		if !ok || m.schemas {
@@ -638,6 +675,13 @@ func (m *Model) endpointAction(id action) (bool, tea.Cmd) {
 	return true, nil
 }
 
+// leaveSchemas returns to the endpoints list as it was left.
+func (m *Model) leaveSchemas() {
+	m.schemas = false
+	m.lists[endpointsPlace], m.endpointList = m.endpointList, listState{}
+	m.skipHeader(1)
+}
+
 func (m *Model) specByID(id string) *project.Specification {
 	for i := range m.data.specs {
 		if m.data.specs[i].ID == id {
@@ -652,7 +696,7 @@ func (m *Model) selectedSource() *project.Specification {
 	if len(m.data.specs) == 0 {
 		return nil
 	}
-	if m.tab == endpointsTab {
+	if m.place == endpointsPlace {
 		if m.schemas {
 			if r, ok := m.selectedSchema(); ok {
 				return r.spec
@@ -664,40 +708,6 @@ func (m *Model) selectedSource() *project.Specification {
 		}
 	}
 	return &m.data.specs[0]
-}
-
-func (m *Model) contractViewer(title string, value any, spec *project.Specification) modal {
-	b := toYAML(value)
-	text := string(b)
-	if spec != nil {
-		var notes []string
-		switch v := value.(type) {
-		case project.Endpoint:
-			notes = relevantNotes(spec.Diagnostics, "/paths/"+v.Path+"/"+strings.ToLower(v.Method)+"/", "operation: "+v.Path+" "+v.Method)
-		case project.Schema:
-			notes = relevantNotes(spec.Diagnostics, "/schemas/"+v.Name+"/", "/definitions/"+v.Name+"/")
-		default:
-			notes = spec.Diagnostics
-		}
-		text += "\n# From " + spec.Location + "\n"
-		for _, d := range notes {
-			if path, ok := strings.CutPrefix(d, unsupportedNote); ok {
-				i := strings.LastIndex(path, "/")
-				d = "Not used to check responses: " + path[i+1:] + " at " + path[:i]
-			}
-			text += "# " + d + "\n"
-		}
-	}
-	text = m.credentials.Sanitize(text)
-	var lines []string
-	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
-		if strings.HasPrefix(line, "#") {
-			lines = append(lines, quiet.Render(line))
-		} else {
-			lines = append(lines, yamlLine(line))
-		}
-	}
-	return &viewerModal{title: title, lines: lines, copyText: text}
 }
 
 func (m *Model) sourceOptions(location string) project.SourceImportOptions {
@@ -718,161 +728,6 @@ func (m *Model) sourceOptions(location string) project.SourceImportOptions {
 }
 
 func isURL(s string) bool { return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") }
-
-// startImport asks for a file or URL. URLs need the origin approved before
-// anything is fetched; files are previewed straight away.
-func (m *Model) startImport(value string) {
-	p := &promptModal{title: "Import an API", label: "preview", input: newInput(value, "./openapi.yaml or https://api.example.com/docs"),
-		note: []string{"A path to an OpenAPI or Swagger file, or the URL of a Swagger UI page or raw spec."}}
-	p.submit = func(m *Model, value string) (tea.Cmd, error) {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			return nil, project.Fail("invalid_input", "enter a file path or URL")
-		}
-		if isURL(value) {
-			origin, err := project.Origin(value)
-			if err != nil {
-				return nil, err
-			}
-			m.modal = &confirmModal{title: "Fetch from " + origin + "?", yes: "allow and fetch", enterOK: true,
-				lines: []string{
-					"Reqscope will download the API description from:",
-					"  " + bold.Render(origin),
-					"",
-					quiet.Render("The CLI may import from this origin later too."),
-					quiet.Render("Stored credentials for it in the active environment may be sent."),
-				},
-				onYes: func(m *Model) tea.Cmd {
-					if err := project.ApproveSourceOrigin(m.root, value); err != nil {
-						m.startImport(value)
-						m.modal.(*promptModal).err = sentence(err.Error())
-						return nil
-					}
-					return m.discover(value)
-				},
-				onNo: func(m *Model) tea.Cmd { m.startImport(value); return nil },
-			}
-			return nil, nil
-		}
-		preview, err := project.ImportSpecification(m.root, value, true)
-		if err != nil {
-			return nil, err
-		}
-		m.confirmImport(preview, value, nil)
-		return nil, nil
-	}
-	m.modal = p
-}
-
-func (m *Model) discover(location string) tea.Cmd {
-	root, opts := m.root, m.sourceOptions(location)
-	return m.waitFor("Looking for the API description…", func() applyMsg {
-		discovery, err := project.DiscoverSource(root, location, opts)
-		return func(m *Model) tea.Cmd {
-			if err != nil {
-				detail := sentence(err.Error()) + ". Paste the raw JSON/YAML URL instead."
-				for _, c := range discovery.Candidates {
-					detail += "\nFound: " + c.Name + "  " + c.Location
-				}
-				for _, r := range discovery.Resources {
-					detail += "\nRead: " + r
-				}
-				m.startImport(location)
-				m.modal.(*promptModal).err = detail
-				return nil
-			}
-			switch len(discovery.Candidates) {
-			case 0:
-				m.startImport(location)
-				m.modal.(*promptModal).err = sentence(discovery.Hint)
-				return nil
-			case 1:
-				return m.previewSource(discovery.Candidates[0], location)
-			}
-			items := make([]pickItem, len(discovery.Candidates))
-			for i, c := range discovery.Candidates {
-				items[i] = pickItem{label: c.Name, detail: c.Location}
-			}
-			m.modal = &pickerModal{title: "Which API?", items: items, pick: func(m *Model, i int) tea.Cmd {
-				return m.previewSource(discovery.Candidates[i], location)
-			}}
-			return nil
-		}
-	})
-}
-
-func (m *Model) previewSource(c project.SourceCandidate, location string) tea.Cmd {
-	root, opts := m.root, m.sourceOptions(c.Location)
-	return m.waitFor("Reading "+c.Location+"…", func() applyMsg {
-		preview, err := project.ImportSource(root, c, true, "", opts)
-		return func(m *Model) tea.Cmd {
-			if err != nil {
-				m.startImport(location)
-				m.modal.(*promptModal).err = "Could not read " + c.Location + ": " + err.Error() + ". Paste the raw JSON/YAML URL instead."
-				return nil
-			}
-			m.confirmImport(preview, location, &c)
-			return nil
-		}
-	})
-}
-
-// confirmImport shows what an import would add. Applying previews again and
-// refuses if the source changed in between, so what was reviewed is what lands.
-func (m *Model) confirmImport(preview project.Specification, location string, candidate *project.SourceCandidate) {
-	title := "Import this API?"
-	if info, ok := preview.Base["info"].(map[string]any); ok {
-		if t, ok := info["title"].(string); ok && t != "" {
-			title = "Import " + t + "?"
-		}
-	}
-	lines := []string{
-		bold.Render(fmt.Sprintf("%d endpoint%s", len(preview.Endpoints), plural(len(preview.Endpoints), "", "s"))) + quiet.Render(fmt.Sprintf(", %d schema%s", len(preview.Schemas), plural(len(preview.Schemas), "", "s"))),
-		quiet.Render(preview.Location),
-	}
-	summary, details := importNotes(preview.Diagnostics)
-	lines = append(lines, "")
-	lines = append(lines, summary...)
-	c := &confirmModal{title: title, lines: lines, yes: "import", enterOK: true}
-	if len(details) > 0 {
-		c.extra = []extraKey{{"v", "details", func(m *Model) tea.Cmd {
-			m.modal = &viewerModal{title: "Import notes", lines: details, back: c, width: 100}
-			return nil
-		}}}
-	}
-	m.modal = c
-	c.onYes = func(m *Model) tea.Cmd {
-		var next project.Specification
-		var err error
-		opts := m.sourceOptions(location)
-		if candidate != nil {
-			next, err = project.ImportSource(m.root, *candidate, true, "", opts)
-		} else {
-			next, err = project.ImportSpecification(m.root, location, true)
-		}
-		if err == nil && next.Digest != preview.Digest {
-			m.confirmImport(next, location, candidate)
-			m.modal.(*confirmModal).err = "The source changed since the preview. Review it again."
-			return nil
-		}
-		if err == nil {
-			if candidate != nil {
-				_, err = project.ImportSource(m.root, *candidate, false, preview.Digest, opts)
-			} else {
-				_, err = project.ImportReviewedSpecification(m.root, location, preview.Digest)
-			}
-		}
-		if err != nil {
-			m.fail(err)
-			return nil
-		}
-		m.sync()
-		m.screen, m.tab, m.schemas = browseScreen, endpointsTab, false
-		m.lists[endpointsTab] = listState{}
-		m.ok(fmt.Sprintf("Imported %d endpoint%s. Set a base URL for this API in Environments (%s).", len(preview.Endpoints), plural(len(preview.Endpoints), "", "s"), m.keyName(actTab5)))
-		return nil
-	}
-}
 
 const (
 	unsupportedNote = "Unsupported constraint or operation "
@@ -911,7 +766,8 @@ func importNotes(diagnostics []string) (summary, details []string) {
 			used = strings.Join(parts[:n-1], ", ") + " or " + parts[n-1]
 		}
 		summary = append(summary,
-			quiet.Render(fmt.Sprintf("%d schema part%s use%s %s.", total, plural(total, "", "s"), plural(total, "s", ""), used)),
+			bold.Render("Unsupported constructs"),
+			warnStyle.Render(fmt.Sprintf("▲ %d schema part%s use%s %s.", total, plural(total, "", "s"), plural(total, "s", ""), used)),
 			quiet.Render("They display normally; responses are just not checked against them."))
 	}
 	for i, d := range other {
@@ -968,69 +824,6 @@ func relevantNotes(diagnostics []string, prefixes ...string) []string {
 	return out
 }
 
-func (m *Model) refreshSource() tea.Cmd {
-	source := m.selectedSource()
-	if source == nil {
-		m.say("Import an API first")
-		return nil
-	}
-	root, id, opts := m.root, source.ID, m.sourceOptions(source.Location)
-	return m.waitFor("Reading "+source.Location+"…", func() applyMsg {
-		preview, err := project.RefreshSpecification(root, id, "", true, opts)
-		return func(m *Model) tea.Cmd {
-			if err != nil {
-				m.fail(err)
-				return nil
-			}
-			m.confirmRefresh(preview, source.Location, opts)
-			return nil
-		}
-	})
-}
-
-func (m *Model) confirmRefresh(p project.RefreshPreview, location string, opts project.SourceImportOptions) {
-	lines := []string{quiet.Render(location), "",
-		fmt.Sprintf("%s added, %s changed, %s removed", okStyle.Render(strconv.Itoa(len(p.Added))), warnStyle.Render(strconv.Itoa(len(p.Changed))), badStyle.Render(strconv.Itoa(len(p.Removed))))}
-	for _, group := range []struct {
-		name  string
-		style lipglossStyle
-		eps   []project.Endpoint
-	}{{"+", okStyle, p.Added}, {"~", warnStyle, p.Changed}, {"−", badStyle, p.Removed}} {
-		for _, e := range group.eps {
-			lines = append(lines, "  "+group.style.Render(group.name)+" "+methodStyle(e.Method).Render(pad(e.Method, 7))+" "+e.Path)
-		}
-	}
-	if len(p.Cases) > 0 {
-		lines = append(lines, "", "Saved requests affected")
-		for _, c := range p.Cases {
-			lines = append(lines, "  "+c.Name)
-		}
-	}
-	for _, d := range p.Diagnostics {
-		lines = append(lines, quiet.Render(d))
-	}
-	c := &confirmModal{title: "Apply the new API version?", lines: lines, yes: "apply", enterOK: true}
-	if len(p.Conflicts) > 0 {
-		c.title = "This refresh has conflicts"
-		c.lines = append(c.lines, "", badStyle.Render("Local contract edits conflict with the new version:"))
-		for _, conflict := range p.Conflicts {
-			c.lines = append(c.lines, badStyle.Render("  "+conflict))
-		}
-		c.lines = append(c.lines, "", quiet.Render("Resolve these before refreshing."))
-		c.yes = ""
-	}
-	c.onYes = func(m *Model) tea.Cmd {
-		if _, err := project.RefreshSpecification(m.root, p.SourceID, p.Token, false, opts); err != nil {
-			m.fail(err)
-			return nil
-		}
-		m.sync()
-		m.ok("API refreshed. Saved requests keep their inputs.")
-		return nil
-	}
-	m.modal = c
-}
-
 type contractDraft struct {
 	Kind                 string `json:"kind" yaml:"kind"`
 	Action               string `json:"action" yaml:"action"`
@@ -1068,15 +861,18 @@ func (m *Model) editContract() tea.Cmd {
 		for _, s := range impact.Scenarios {
 			lines = append(lines, "Scenario       "+s.Name)
 		}
-		m.modal = &confirmModal{title: "Apply this contract change?", lines: lines, yes: "apply", enterOK: true, onYes: func(m *Model) tea.Cmd {
-			if _, err := project.EditContract(m.root, d.Kind, d.Action, d.ContractEdit, false, m.credentials); err != nil {
-				m.fail(err)
+		m.modal = (&choiceModal{title: "Apply this contract change?", lines: lines, options: []choiceOption{
+			{label: "Keep the contract as it is"},
+			{label: "Apply the change", run: func(m *Model) tea.Cmd {
+				if _, err := project.EditContract(m.root, d.Kind, d.Action, d.ContractEdit, false, m.credentials); err != nil {
+					m.fail(err)
+					return nil
+				}
+				m.sync()
+				m.ok("Contract changed")
 				return nil
-			}
-			m.sync()
-			m.ok("Contract changed")
-			return nil
-		}}
+			}},
+		}}).open()
 		return nil, nil
 	})
 }

@@ -6,7 +6,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/nikhil-sharma-b/reqscope/internal/project"
 )
 
 // A modal takes every key until it closes. Each one says, on its last line,
@@ -33,7 +32,7 @@ func (m *Model) modalBox(width, height int) []string {
 		body = body[:maxBody]
 	}
 	border := accent
-	top := border.Render("╭─ ") + bold.Render(clip(title, inner-4)) + " "
+	top := border.Render("╭─") + bold.Render(clip(title, inner-4)) + " "
 	top += border.Render(strings.Repeat("─", max(0, inner-ansi.StringWidth(ansi.Strip(top))+1)) + "╮")
 	lines := []string{top}
 	side := border.Render("│")
@@ -49,7 +48,7 @@ func (m *Model) modalBox(width, height int) []string {
 	// scroll position sits in it: neither can be read as part of the body.
 	if len(hints) > 0 {
 		lines = append(lines, border.Render("├")+edgeNote(pos, inner, ruleStyle)+border.Render("┤"))
-		lines = append(lines, side+" "+pad(strings.Join(hints, "   "), inner-2)+" "+side)
+		lines = append(lines, side+" "+pad(strings.Join(hints, hintGap), inner-2)+" "+side)
 		pos = ""
 	}
 	lines = append(lines, border.Render("╰")+edgeNote(pos, inner, border)+border.Render("╯"))
@@ -60,9 +59,6 @@ func (m *Model) modalBox(width, height int) []string {
 // Deleting and granting take y; previews of an import or change take Enter
 // too, since Enter is how the person got there.
 type confirmModal struct {
-	// private hides the screen behind the box, for confirmations whose
-	// sanitized summary is the only thing that should be on show.
-	private bool
 	title   string
 	lines   []string
 	yes     string
@@ -345,13 +341,13 @@ func (p *pickerModal) content(m *Model, width, height int) (string, []string, []
 		}
 		gutter := " "
 		if i == p.cursor {
-			gutter = accent.Render("▌")
+			gutter = accent.Render("›")
 		}
 		line := gutter + row(spans, width-keyWidth-2, i == p.cursor)
 		if keyWidth > 0 {
 			k := pad(item.key, keyWidth)
 			if i == p.cursor {
-				line += selBG.Render(" ") + accentBold.Background(selectionColor).Render(k)
+				line += selBG.Render(" ") + selectedStyle(accentBold).Render(k)
 			} else {
 				line += " " + accentBold.Render(k)
 			}
@@ -378,6 +374,7 @@ type viewerModal struct {
 	copyText string
 	extra    []extraKey
 	width    int
+	jumpLine int // one-based logical line to scroll to at the next draw
 	// back is the modal to return to on close, when opened from one.
 	back modal
 }
@@ -423,7 +420,10 @@ func (v *viewerModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 
 func (v *viewerModal) content(m *Model, width, height int) (string, []string, []string) {
 	var body []string
-	for _, line := range v.lines {
+	for i, line := range v.lines {
+		if i+1 == v.jumpLine {
+			v.scroll, v.jumpLine = len(body), 0
+		}
 		body = append(body, wrapStyled(line, width)...)
 	}
 	body = scrollLines(body, &v.scroll, height, &v.pos)
@@ -452,6 +452,7 @@ type formField struct {
 	names   []string
 	choice  int
 	note    string
+	cycle   bool // show only the selected value for long choice lists
 }
 
 func (f *formField) value() string {
@@ -462,14 +463,17 @@ func (f *formField) value() string {
 }
 
 type formModal struct {
-	title  string
-	note   []string
-	fields []*formField
-	cursor int
-	err    string
-	submit func(m *Model, f *formModal) (tea.Cmd, error)
-	cancel func(m *Model) tea.Cmd
-	label  string
+	title      string
+	fullScreen bool
+	note       []string
+	fields     []*formField
+	cursor     int
+	err        string
+	errAt      *formField
+	submit     func(m *Model, f *formModal) (tea.Cmd, error)
+	cancel     func(m *Model) tea.Cmd
+	label      string
+	extra      []extraKey
 }
 
 func (f *formModal) preferredWidth() int { return 76 }
@@ -481,6 +485,11 @@ func (f *formModal) paste(text string) {
 }
 
 func (f *formModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
+	for _, x := range f.extra {
+		if msg.String() == x.key {
+			return x.run(m)
+		}
+	}
 	field := f.fields[f.cursor]
 	switch msg.String() {
 	case "esc":
@@ -546,6 +555,9 @@ func (f *formModal) content(m *Model, width, height int) (string, []string, []st
 		if field.choices != nil {
 			var parts []string
 			for j, c := range field.choices {
+				if field.cycle && j != field.choice {
+					continue
+				}
 				name := c
 				if field.names != nil {
 					name = field.names[j]
@@ -563,15 +575,20 @@ func (f *formModal) content(m *Model, width, height int) (string, []string, []st
 		} else {
 			value = field.input.view(width-labelWidth-2, focused)
 		}
-		body = append(body, label+"  "+value)
+		body = append(body, clip(label+"  "+value, width))
+		if f.err != "" && f.errAt == field {
+			for _, line := range wrap(f.err, width-labelWidth-4) {
+				body = append(body, strings.Repeat(" ", labelWidth+2)+badStyle.Render("✕ "+line))
+			}
+		}
 		if focused && field.note != "" {
 			body = append(body, strings.Repeat(" ", labelWidth+2)+quiet.Render(clip(field.note, width-labelWidth-2)))
 		}
 	}
-	if f.err != "" {
+	if f.err != "" && f.errAt == nil {
 		body = append(body, "")
 		for _, line := range wrap(f.err, width) {
-			body = append(body, badStyle.Render(line))
+			body = append(body, badStyle.Render("✕ "+line))
 		}
 	}
 	label := f.label
@@ -585,128 +602,10 @@ func (f *formModal) content(m *Model, width, height int) (string, []string, []st
 	if f.fields[f.cursor].choices != nil {
 		hints = append(hints, hint("←→", "choose"))
 	}
+	for _, x := range f.extra {
+		hints = append(hints, hint(x.key, x.label))
+	}
 	return f.title, body, append(hints, hint("esc", "cancel"))
-}
-
-func initForm() *formModal {
-	f := &formModal{title: "Create a Reqscope project", label: "create",
-		note: []string{"No project here yet. Reqscope keeps endpoints, saved requests and environments in a folder you can commit."},
-		fields: []*formField{
-			{label: "Folder", input: newInput(".", "."), note: "Where reqscope.yaml goes"},
-			{label: "Name", input: newInput("My API", "My API")},
-		}}
-	f.cancel = func(*Model) tea.Cmd { return tea.Quit }
-	f.submit = func(m *Model, f *formModal) (tea.Cmd, error) {
-		path := strings.TrimSpace(f.fields[0].value())
-		if _, err := project.Init(path, f.fields[1].value(), false); err != nil {
-			return nil, err
-		}
-		m.root = path
-		if err := m.open(); err != nil {
-			m.root = ""
-			return nil, err
-		}
-		m.ok("Project created. Press " + m.keyName(actImport) + " to import an API.")
-		// Init ran before there was a project, so polling starts here.
-		return m.poll(0), nil
-	}
-	return f
-}
-
-func (m *Model) paletteModal() modal {
-	var items []pickItem
-	var ids []action
-	here := contexts[m.context()]
-	defs := append([]actionDef(nil), m.keys.defs...)
-	rank := func(d actionDef) int {
-		for i, s := range here {
-			if slicesContains(d.scopes, s) && s != scopeGlobal && s != scopeNav {
-				return i
-			}
-		}
-		if d.scopes[0] == scopeGlobal {
-			return 90
-		}
-		return 50
-	}
-	sort.SliceStable(defs, func(i, j int) bool { return rank(defs[i]) < rank(defs[j]) })
-	for _, d := range defs {
-		switch d.id {
-		case actPalette, actUp, actDown, actTop, actBottom, actPageUp, actPageDown, actNextTab, actPrevTab:
-			continue
-		}
-		key := ""
-		if len(d.keys) > 0 {
-			key = d.keys[0]
-		}
-		where := scopeNames[d.scopes[0]]
-		if d.scopes[0] == scopeGlobal || d.scopes[0] == scopeCommand || d.scopes[0] == scopeBrowse {
-			where = ""
-		}
-		items = append(items, pickItem{label: d.desc, detail: where, key: key, style: lipglossPlain})
-		ids = append(ids, d.id)
-	}
-	return &pickerModal{title: "Commands", items: items, filter: newInput("", "type to search"), width: 84,
-		pick: func(m *Model, i int) tea.Cmd { return m.runCommand(ids[i]) }}
-}
-
-func (m *Model) helpModal() modal {
-	var chain []scope
-	for _, s := range contexts[m.context()] {
-		if s != scopeNav {
-			chain = append(chain, s)
-		}
-	}
-	chain = append(chain, scopeNav)
-	var lines []string
-	for _, s := range chain {
-		var rows []string
-		for _, d := range m.keys.defs {
-			if !slicesContains(d.scopes, s) || len(d.keys) == 0 {
-				continue
-			}
-			rows = append(rows, "  "+accentBold.Render(pad(strings.Join(d.keys, " "), 16))+" "+d.desc)
-		}
-		if s == scopeGlobal {
-			rows = append(rows, "  "+accentBold.Render(pad(m.keys.leader, 16))+" Open the key menu: every command, grouped")
-			rows = append(rows, "  "+accentBold.Render(pad("esc", 16))+" Go back, close or cancel")
-			rows = append(rows, "  "+accentBold.Render(pad("ctrl+c", 16))+" Cancel what is running, or quit")
-		}
-		if len(rows) == 0 {
-			continue
-		}
-		if len(lines) > 0 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, bold.Render(scopeNames[s]))
-		lines = append(lines, rows...)
-	}
-	lines = append(lines, "", quiet.Render("Everything else is in the command search: press "+m.keyName(actPalette)+"."))
-	return &viewerModal{title: "Keys", lines: lines, width: 76}
-}
-
-// envPicker switches environments from anywhere.
-func (m *Model) envPicker() modal {
-	envs := m.environments()
-	if len(envs) == 0 {
-		m.say("No environments yet. Create one in Environments (" + m.keyName(actTab5) + ").")
-		return nil
-	}
-	items := make([]pickItem, len(envs))
-	cursor := 0
-	for i, e := range envs {
-		item := pickItem{label: e.Name, style: lipglossPlain}
-		if e.Classification == "production" {
-			item.style, item.detail = delStyle, "asks before each send"
-		}
-		if e.ID == m.data.activeEnv {
-			item.detail = strings.TrimSpace("in use  " + item.detail)
-			cursor = i
-		}
-		items[i] = item
-	}
-	return &pickerModal{title: "Send requests to", items: items, cursor: cursor, width: 48,
-		pick: func(m *Model, i int) tea.Cmd { m.useEnv(envs[i]); return nil }}
 }
 
 func sortedKeys[V any](m map[string]V) []string {

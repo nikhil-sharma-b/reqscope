@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -20,7 +21,11 @@ type AccessReview struct {
 	BaseURLs       map[string]string `json:"baseURLs"`
 	Origins        map[string]string `json:"origins"`
 	Bindings       map[string]string `json:"bindings"`
-	Fingerprint    string            `json:"fingerprint"`
+	// Approved are the environment's approved origins, for interactive sends.
+	// They are left out of the fingerprint, so approving one never revokes
+	// the CLI's grant, which they do not extend.
+	Approved    []string `json:"-"`
+	Fingerprint string   `json:"fingerprint"`
 }
 type localAccess struct {
 	ProtectedPointers map[string]map[string][]string        `json:"protectedPointers,omitempty"`
@@ -180,6 +185,9 @@ func resolvedReview(e Environment, bindings map[string]string) (AccessReview, er
 		r.BaseURLs[module] = resolved
 		r.Origins[module] = origin
 	}
+	if len(e.ApprovedOrigins) > 0 {
+		r.Approved = slices.Sorted(slices.Values(e.ApprovedOrigins))
+	}
 	b, _ := json.Marshal(r)
 	r.Fingerprint = Digest(b)
 	return r, nil
@@ -233,6 +241,95 @@ func ApproveAccess(root string, review AccessReview) error {
 		a.Grants[e.ID] = current
 		return writeAccess(p, a)
 	})
+}
+
+// InspectApprovals lists this project's local import approvals and active CLI grants.
+// Request origins are kept on each Environment's ApprovedOrigins.
+func InspectApprovals(root string) (imports []string, cli map[string]bool, err error) {
+	cli = make(map[string]bool)
+	err = locked(root, func() error {
+		s, err := load(root)
+		if err != nil {
+			return err
+		}
+		a, _, err := readAccess(root, s)
+		if err != nil {
+			return err
+		}
+		for origin, allowed := range a.SourceOrigins {
+			if allowed {
+				imports = append(imports, origin)
+			}
+		}
+		slices.Sort(imports)
+		for _, e := range s.Environments {
+			// load reconciles grants against the current environment and bindings.
+			_, cli[e.ID] = a.Grants[e.ID]
+		}
+		return nil
+	})
+	return imports, cli, err
+}
+
+// RevokeAccess removes the local CLI grant without changing the environment.
+func RevokeAccess(root, env string) error {
+	return locked(root, func() error {
+		s, err := load(root)
+		if err != nil {
+			return err
+		}
+		e, err := s.Resolve(env)
+		if err != nil {
+			return err
+		}
+		a, p, err := readAccess(root, s)
+		if err != nil {
+			return err
+		}
+		if _, ok := a.Grants[e.ID]; !ok {
+			return nil
+		}
+		delete(a.Grants, e.ID)
+		return writeAccess(p, a)
+	})
+}
+
+// ApproveOrigin lets interactive sends in env reach raw's origin. The
+// approval is kept in that environment alone.
+func ApproveOrigin(root, env, raw string) error {
+	return changeOriginApproval(root, env, raw, true)
+}
+
+// RevokeOrigin removes an environment's explicit interactive origin approval.
+func RevokeOrigin(root, env, raw string) error {
+	return changeOriginApproval(root, env, raw, false)
+}
+
+func changeOriginApproval(root, env, raw string, approve bool) error {
+	origin, err := Origin(raw)
+	if err != nil {
+		return err
+	}
+	s, err := Load(root)
+	if err != nil {
+		return err
+	}
+	e, err := s.Resolve(env)
+	if err != nil {
+		return err
+	}
+	next := e.Environment
+	if approve == slices.Contains(next.ApprovedOrigins, origin) {
+		return nil
+	}
+	next.ApprovedOrigins = slices.Clone(next.ApprovedOrigins)
+	if approve {
+		next.ApprovedOrigins = append(next.ApprovedOrigins, origin)
+		slices.Sort(next.ApprovedOrigins)
+	} else {
+		next.ApprovedOrigins = slices.DeleteFunc(next.ApprovedOrigins, func(entry string) bool { return entry == origin })
+	}
+	return SaveEnvironment(root, next, e.Revision, false, false)
 }
 
 // CheckCLIAccess freshly resolves settings. target may be an override or redirect.

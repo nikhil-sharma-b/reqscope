@@ -1,24 +1,24 @@
-  1 Endpoints   2 Saved  3 Scenarios  4 History  5 Environments        ● staging
- ‹ Endpoints  PUT /pets/{petId}                                                 
-╭─ Request ─────────────────────────────────────────────────────── Response l ─╮
-│ ▌PUT     /pets/{petId}                                                       │
-│   https://staging.petstore.dev/v2/pets/{petId}                               │
+ Petstore  1 Endpoints  2  3         ● staging  https://staging.petstore.dev/v2 
+────────────────────────────────────────────────────────────────────────────────
+ PUT     https://staging.petstore.dev/v2/pets/{petId}                   unsaved 
+         from the contract for PUT /pets/{petId}                                
+                                                                                
+╭─Request  tab › Response ─────────────────────────────────────────────────────╮
 │                                                                              │
-│ Path ─────────────────────────────────────────────────────────────────────── │
-│   petId   required                                                           │
+│ Path                                                                         │
+│ petId            required                                                    │
 │                                                                              │
-│ Query ────────────────────────────────────────────────────────────────────── │
-│   limit   e.g. 20                                                            │
-│   + add                                                                      │
+│ Optional, not sent                                                           │
+│ limit            20  (example)                                               │
 │                                                                              │
-│ Headers ──────────────────────────────────────────────────────────────────── │
-│   + add                                                                      │
+│ Enter on an optional row adds it.                                            │
 │                                                                              │
-│ Body ─────────────────────────────────────────────────────────────────────── │
-│   raw  empty                                                                 │
 │                                                                              │
-│ Variables ────────────────────────────────────────────────────────────────── │
-│   + add                                                                      │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- s send   enter edit   b body   ctrl+s save   e env   space menu   ? keys       
+ s send    enter edit field    tab response         ▲ 1 required field is empty 

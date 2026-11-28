@@ -15,14 +15,19 @@ type CheckResult struct {
 	Kind    string `json:"kind"`
 	Outcome string `json:"outcome"`
 	Message string `json:"message,omitempty"`
+	// Expected and Actual explain a failed assertion.
+	Expected string `json:"expected,omitempty"`
+	Actual   string `json:"actual,omitempty"`
 }
 type assertion struct {
-	Kind    string          `json:"kind"`
-	Name    string          `json:"name,omitempty"`
-	Pointer string          `json:"pointer,omitempty"`
-	Value   json.RawMessage `json:"value,omitempty"`
-	Min     int             `json:"min,omitempty"`
-	Max     int             `json:"max,omitempty"`
+	Kind      string          `json:"kind"`
+	Name      string          `json:"name,omitempty"`
+	Pointer   string          `json:"pointer,omitempty"`
+	Path      *string         `json:"path,omitempty"`
+	Value     json.RawMessage `json:"value,omitempty"`
+	ValueJSON *string         `json:"valueJSON,omitempty"`
+	Min       int             `json:"min,omitempty"`
+	Max       int             `json:"max,omitempty"`
 }
 type validation struct {
 	Assertions     []assertion `json:"assertions,omitempty"`
@@ -67,19 +72,37 @@ func decodeValidation(raw map[string]any) (validation, error) {
 			allowed["max"] = true
 		case "header-present":
 			allowed["name"] = true
-		case "header-equals":
+		case "header-equals", "header-contains":
 			allowed["name"] = true
 			allowed["value"] = true
 		case "json-present":
 			allowed["pointer"] = true
+			allowed["path"] = true
 		case "json-equals":
 			allowed["pointer"] = true
+			allowed["path"] = true
 			allowed["value"] = true
+			allowed["valueJSON"] = true
+		}
+		if a.Path != nil {
+			if _, both := fields.Assertions[i]["pointer"]; both {
+				return v, Fail("invalid_input", "use either a JSON path or a JSON Pointer")
+			}
+			if _, err := parseJSONPath(*a.Path); err != nil {
+				return v, err
+			}
 		}
 		for name, value := range fields.Assertions[i] {
 			if !allowed[name] || string(value) == "null" && !(name == "value" && a.Kind == "json-equals") {
 				return v, Fail("invalid_input", "invalid response assertion fields")
 			}
+		}
+		if a.ValueJSON != nil {
+			if len(a.Value) != 0 || !json.Valid([]byte(*a.ValueJSON)) {
+				return v, Fail("invalid_input", `use either value or valid JSON in valueJSON, such as "available"`)
+			}
+			a.Value = json.RawMessage(*a.ValueJSON)
+			v.Assertions[i] = a
 		}
 
 		valid := false
@@ -89,16 +112,25 @@ func decodeValidation(raw map[string]any) (validation, error) {
 			valid = json.Unmarshal(a.Value, &status) == nil && status >= 100 && status <= 599 && a.Name == "" && a.Pointer == "" && a.Min == 0 && a.Max == 0
 		case "status-range":
 			valid = a.Min >= 100 && a.Max <= 599 && a.Min <= a.Max && len(a.Value) == 0 && a.Name == "" && a.Pointer == ""
-		case "header-present", "header-equals":
-			valid = validHeaderName(a.Name) && a.Pointer == "" && a.Min == 0 && a.Max == 0
+		case "header-present", "header-equals", "header-contains":
+			if !validHeaderName(a.Name) {
+				return v, Fail("invalid_input", "use a valid HTTP header name, such as Content-Type")
+			}
+			valid = true
 			if a.Kind == "header-present" {
 				valid = valid && len(a.Value) == 0
 			} else {
 				var s string
 				valid = valid && json.Unmarshal(a.Value, &s) == nil && string(a.Value) != "null"
+				if a.Kind == "header-contains" && s == "" {
+					return v, Fail("invalid_input", "enter text to find in the header value, such as json")
+				}
 			}
 		case "json-present", "json-equals":
-			valid = validPointer(a.Pointer) && a.Name == "" && a.Min == 0 && a.Max == 0
+			if !validPointer(a.Pointer) {
+				return v, Fail("invalid_input", "invalid JSON Pointer; use a path such as /items/0/id and escape ~ as ~0")
+			}
+			valid = true
 			if a.Kind == "json-present" {
 				valid = valid && len(a.Value) == 0
 			} else {
@@ -197,6 +229,19 @@ func typedEqual(a, b any) bool {
 		return reflect.DeepEqual(a, b)
 	}
 }
+
+// explainChecks keeps Expected and Actual only on failed checks, taking
+// them from explained: the same checks run again on the response once it
+// is redacted, so a protected value is never repeated.
+func explainChecks(checks, explained []CheckResult) {
+	for i := range checks {
+		checks[i].Expected, checks[i].Actual = "", ""
+		if checks[i].Outcome == "failed" && i < len(explained) {
+			checks[i].Expected, checks[i].Actual = explained[i].Expected, explained[i].Actual
+		}
+	}
+}
+
 func responseChecks(r Exchange, v validation, ep *Endpoint) []CheckResult {
 	checks := []CheckResult{}
 	body, bodyErr := jsonValue(r.Body)
@@ -204,39 +249,60 @@ func responseChecks(r Exchange, v validation, ep *Endpoint) []CheckResult {
 	for _, a := range v.Assertions {
 		outcome := "passed"
 		pass := false
+		var expected, actual string
 		switch a.Kind {
 		case "status-equals":
 			var n int
 			_ = json.Unmarshal(a.Value, &n)
 			pass = r.Status == n
+			expected, actual = strconv.Itoa(n), strconv.Itoa(r.Status)
 		case "status-range":
 			pass = r.Status >= a.Min && r.Status <= a.Max
+			expected, actual = fmt.Sprintf("%d–%d", a.Min, a.Max), strconv.Itoa(r.Status)
 		case "header-present":
 			_, pass = r.Headers[http.CanonicalHeaderKey(a.Name)]
-		case "header-equals":
+			expected, actual = a.Name+" present", "missing"
+		case "header-equals", "header-contains":
 			var s string
 			_ = json.Unmarshal(a.Value, &s)
+			expected, actual = a.Name+": "+s, strings.Join(r.Headers.Values(a.Name), ", ")
+			if actual == "" {
+				actual = "missing"
+			}
 			for _, actual := range r.Headers.Values(a.Name) {
-				if actual == s {
+				if a.Kind == "header-equals" && actual == s || a.Kind == "header-contains" && strings.Contains(actual, s) {
 					pass = true
+					break
 				}
 			}
 		case "json-present", "json-equals":
 			if unavailable {
 				outcome = "incomplete"
 			} else if bodyErr == nil {
-				actual, exists := pointerValue(body, a.Pointer)
-				pass = exists
-				if a.Kind == "json-equals" {
-					expected, _ := jsonValue(string(a.Value))
-					pass = exists && typedEqual(actual, expected)
+				pass = matchesJSONAssertion(body, a)
+			}
+			where := a.Pointer
+			if a.Path != nil {
+				where = *a.Path
+			}
+			expected, actual = where+" present", "missing"
+			if a.Path != nil {
+				actual = "no match at every value"
+			}
+			if a.Kind == "json-equals" {
+				expected = where + " = " + string(a.Value)
+			}
+			if bodyErr == nil && a.Path == nil {
+				if v, ok := pointerValue(body, a.Pointer); ok {
+					b, _ := json.Marshal(v)
+					actual = string(b)
 				}
 			}
 		}
 		if outcome == "passed" && !pass {
 			outcome = "failed"
 		}
-		checks = append(checks, CheckResult{Kind: a.Kind, Outcome: outcome})
+		checks = append(checks, CheckResult{Kind: a.Kind, Outcome: outcome, Expected: expected, Actual: actual})
 	}
 	if v.ResponseSchema {
 		check := CheckResult{Kind: "response-schema", Outcome: "passed"}
@@ -254,6 +320,24 @@ func responseChecks(r Exchange, v validation, ep *Endpoint) []CheckResult {
 		checks = append(checks, check)
 	}
 	return checks
+}
+
+func matchesJSONAssertion(body any, a assertion) bool {
+	expected, _ := jsonValue(string(a.Value))
+	matches := func(actual any) bool {
+		return a.Kind == "json-present" || typedEqual(actual, expected)
+	}
+	if a.Path == nil {
+		actual, exists := pointerValue(body, a.Pointer)
+		return exists && matches(actual)
+	}
+	steps, _ := parseJSONPath(*a.Path)
+	found := false
+	all := visitJSONPath(body, steps, func(actual any) bool {
+		found = true
+		return a.Kind != "json-present" && matches(actual)
+	})
+	return found && (a.Kind == "json-present" || all)
 }
 
 func responseSchema(ep *Endpoint, r Exchange) (any, bool) {
@@ -471,7 +555,7 @@ func schemaMatches(v, raw any) bool {
 // ValidationInputSchema describes the same declarative input used by both adapters.
 func ValidationInputSchema() map[string]any {
 	variants := []any{}
-	for _, kind := range []string{"status-equals", "status-range", "header-present", "header-equals", "json-present", "json-equals"} {
+	for _, kind := range []string{"status-equals", "status-range", "header-present", "header-equals", "header-contains", "json-present", "json-equals"} {
 		props := map[string]any{"kind": map[string]any{"const": kind}}
 		required := []string{"kind"}
 		switch kind {
@@ -483,21 +567,29 @@ func ValidationInputSchema() map[string]any {
 				props[key] = map[string]any{"type": "integer", "minimum": 100, "maximum": 599}
 				required = append(required, key)
 			}
-		case "header-present", "header-equals":
+		case "header-present", "header-equals", "header-contains":
 			props["name"] = map[string]any{"type": "string", "minLength": 1}
 			required = append(required, "name")
-			if kind == "header-equals" {
+			if kind != "header-present" {
 				props["value"] = map[string]any{"type": "string"}
 				required = append(required, "value")
 			}
 		case "json-present", "json-equals":
 			props["pointer"] = map[string]any{"type": "string"}
+			props["path"] = map[string]any{"type": "string"}
 			if kind == "json-equals" {
 				props["value"] = map[string]any{}
-				required = append(required, "value")
+				props["valueJSON"] = map[string]any{"type": "string", "description": "Raw JSON expected value; preserves number precision"}
 			}
 		}
-		variants = append(variants, map[string]any{"type": "object", "additionalProperties": false, "properties": props, "required": required})
+		variant := map[string]any{"type": "object", "additionalProperties": false, "properties": props, "required": required}
+		if kind == "json-equals" {
+			variant["oneOf"] = []any{
+				map[string]any{"required": []string{"value"}},
+				map[string]any{"required": []string{"valueJSON"}},
+			}
+		}
+		variants = append(variants, variant)
 	}
 	return map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"assertions": map[string]any{"type": "array", "items": map[string]any{"oneOf": variants}}, "responseSchema": map[string]any{"type": "boolean"}}}
 }

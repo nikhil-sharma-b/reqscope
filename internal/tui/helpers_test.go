@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -24,6 +25,11 @@ func keyMsg(s string) tea.KeyPressMsg {
 		"left": {Code: tea.KeyLeft}, "right": {Code: tea.KeyRight},
 	}
 	if k, ok := named[s]; ok {
+		return tea.KeyPressMsg(k)
+	}
+	if rest, ok := strings.CutPrefix(s, "alt+"); ok {
+		k := tea.Key(keyMsg(rest))
+		k.Mod |= tea.ModAlt
 		return tea.KeyPressMsg(k)
 	}
 	if rest, ok := strings.CutPrefix(s, "ctrl+"); ok {
@@ -168,15 +174,55 @@ func editorScript(t *testing.T, body string) {
 
 func ansiWidth(s string) int { return ansi.StringWidth(s) }
 
-// selected reports whether the highlighted row contains text; the cursor
-// bar survives styling being stripped.
+// selected reports whether the highlighted row contains text: text drawn
+// in reverse video, which is how the terminal palette fills the selection,
+// or on a row whose marker column holds ›.
 func selected(m *tui.Model, text string) bool {
-	for _, line := range strings.Split(screen(m), "\n") {
-		if strings.Contains(line, "▌") && strings.Contains(line, text) {
+	for _, line := range strings.Split(m.View().Content, "\n") {
+		if strings.Contains(reversed(line), text) {
+			return true
+		}
+		plain := ansi.Strip(line)
+		if strings.Contains(plain, text) && (strings.Contains(plain, "│›") || strings.Contains(plain, "│ › ") || strings.HasPrefix(plain, " › ")) {
 			return true
 		}
 	}
 	return false
+}
+
+// reversed keeps the characters of line drawn in reverse video and blanks
+// the rest.
+func reversed(line string) string {
+	var b strings.Builder
+	on := false
+	for len(line) > 0 {
+		if strings.HasPrefix(line, "\x1b[") {
+			end := strings.IndexByte(line, 'm')
+			if end < 0 {
+				break
+			}
+			for _, p := range strings.Split(line[2:end], ";") {
+				switch p {
+				case "", "0":
+					on = false
+				case "7":
+					on = true
+				case "27":
+					on = false
+				}
+			}
+			line = line[end+1:]
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(line)
+		if on {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte(' ')
+		}
+		line = line[size:]
+	}
+	return b.String()
 }
 
 // moveTo presses j until the highlighted row contains text.

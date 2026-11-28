@@ -6,14 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/google/uuid"
 	"github.com/nikhil-sharma-b/reqscope/internal/cli"
 	"github.com/nikhil-sharma-b/reqscope/internal/project"
@@ -36,31 +35,26 @@ func TestScenarioAuthorCheckRunEditDeleteAndCLIParity(t *testing.T) {
 	}))
 	defer server.Close()
 	root, c := scenarioWorkspace(t, server.URL, "staging")
+	s, err := project.SaveScenario(root, project.Scenario{ID: uuid.NewString(), Name: "Workflow", Steps: []project.ScenarioStep{
+		{ID: "first", CaseID: c.ID, Overrides: map[string]string{"value": "step"}, Extracts: map[string]string{"id": "/id"}},
+		{ID: "second", CaseID: c.ID, Bindings: map[string]project.ScenarioBinding{"value": {StepID: "first", Extract: "id"}}},
+	}}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := s.ID
 	m := newModel(t, root, 160, 50)
-	steps := "[{id: first, caseId: " + c.ID + ", overrides: {value: step}, extracts: {id: /id}}, {id: second, caseId: " + c.ID + ", bindings: {value: {stepId: first, extract: id}}}]"
-	edit := filepath.Join(t.TempDir(), "steps.sed")
-	os.WriteFile(edit, []byte("s|^name: .*|name: Workflow|\ns|^steps: \\[\\]|steps: "+steps+"|\n"), 0600)
-	captured := filepath.Join(t.TempDir(), "template")
-	editorScript(t, `cp "$1" "`+captured+`"; sed -f "`+edit+`" "$1" > "$1.new" && mv "$1.new" "$1"`)
 	press(m, "3")
-	runEditor(t, m, send(m, "n"))
-	template, _ := os.ReadFile(captured)
-	if !strings.Contains(string(template), c.ID) || !strings.Contains(string(template), "Case") {
-		t.Fatalf("the template does not list saved requests:\n%s", template)
-	}
-	id := regexp.MustCompile(`(?m)^id: (\S+)`).FindStringSubmatch(string(template))[1]
-	saved, err := project.GetScenario(root, id)
-	if err != nil || len(saved.Steps) != 2 {
-		t.Fatalf("%+v %v\n%s", saved, err, screen(m))
-	}
-	wantScreen(t, m, "Saved “Workflow”", "2 steps")
-	press(m, "v")
-	wantScreen(t, m, "“Workflow” is valid")
-	press(m, "r")
+	wantScreen(t, m, "Workflow", "2 steps")
+	press(m, ":")
+	moveTo(t, m, "Check")
+	press(m, "enter")
+	wantScreen(t, m, "Workflow is ready to run")
+	press(m, "esc", "s")
 	if len(requests) != 2 || requests[0] != "/?q=step" || requests[1] != "/?q=from-response" {
 		t.Fatalf("%v", requests)
 	}
-	wantScreen(t, m, "Passed", "first", "second", "200 OK")
+	wantScreen(t, m, "Workflow passed", "2 steps", "200 · ")
 	press(m, "esc")
 	review, _ := project.ReviewAccess(root, "staging")
 	project.ApproveAccess(root, review)
@@ -68,14 +62,17 @@ func TestScenarioAuthorCheckRunEditDeleteAndCLIParity(t *testing.T) {
 	if code := cli.Run([]string{"scenario", "run", id, "--project", root, "--env", "staging", "--output", "json"}, strings.NewReader(""), &out, &diag); code != 0 || len(requests) != 4 || requests[2] != requests[0] || requests[3] != requests[1] {
 		t.Fatalf("%d %s %v", code, &out, requests)
 	}
-	editorScript(t, `sed 's|^name: .*|name: Renamed|' "$1" > "$1.new" && mv "$1.new" "$1"`)
-	runEditor(t, m, send(m, "enter"))
-	if saved, err := project.GetScenario(root, id); err != nil || saved.Name != "Renamed" {
-		t.Fatalf("%+v %v", saved, err)
+	// Editing the steps keeps a binding made by hand under another name.
+	press(m, "enter")
+	wantScreen(t, m, "uses  value")
+	if saved, _ := project.GetScenario(root, id); saved.Steps[1].Bindings["value"].Extract != "id" {
+		t.Fatalf("%+v", saved.Steps)
 	}
-	press(m, "d")
-	wantScreen(t, m, "Delete “Renamed”?")
-	press(m, "y")
+	press(m, ":")
+	moveTo(t, m, "Delete…")
+	press(m, "enter")
+	wantScreen(t, m, "Delete “Workflow”?")
+	press(m, "down", "enter")
 	if _, err := project.GetScenario(root, id); err == nil {
 		t.Fatal("not deleted")
 	}
@@ -101,9 +98,8 @@ func productionScenario(t *testing.T, handler http.HandlerFunc, continueOnFailur
 func TestScenarioAsksBeforeEveryProductionSend(t *testing.T) {
 	var calls atomic.Int32
 	_, m := productionScenario(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); io.WriteString(w, `{}`) }, true)
-	press(m, "r")
-	wantScreen(t, m, "Send to production?", "paused before this step")
-	rejectScreen(t, m, "q=")
+	press(m, "s")
+	wantScreen(t, m, "Send this request to production?", "only reads data")
 	if calls.Load() != 0 {
 		t.Fatal("sent before confirmation")
 	}
@@ -111,17 +107,17 @@ func TestScenarioAsksBeforeEveryProductionSend(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("calls=%d", calls.Load())
 	}
-	wantScreen(t, m, "Send to production?")
+	wantScreen(t, m, "Send this request to production?")
 	press(m, "esc")
 	if calls.Load() != 1 {
 		t.Fatal("cancelling sent the next step")
 	}
-	wantScreen(t, m, "Failed", "skipped", "scenario cancelled")
-	press(m, "esc", "r", "y", "y")
+	wantScreen(t, m, "Production cancelled", "1 sent · 1 not sent", "not sent")
+	press(m, "esc", "s", "y", "y")
 	if calls.Load() != 3 {
 		t.Fatalf("calls=%d", calls.Load())
 	}
-	wantScreen(t, m, "Passed")
+	wantScreen(t, m, "Production passed")
 }
 
 func TestScenarioCancelsActiveTransport(t *testing.T) {
@@ -133,9 +129,11 @@ func TestScenarioCancelsActiveTransport(t *testing.T) {
 	project.SaveScenario(root, project.Scenario{ID: uuid.NewString(), Name: "Wait", Steps: []project.ScenarioStep{{ID: "one", CaseID: c.ID}, {ID: "two", CaseID: c.ID}}}, "", false)
 	m := newModel(t, root)
 	press(m, "3")
-	cmd := send(m, "r")
-	done := make(chan any, 1)
-	go func() { done <- cmd() }()
+	// The first event says step 1 is sending; the next waits on the transport.
+	_, next := m.Update(send(m, "s")())
+	wantScreen(t, m, "Running Wait", "step 1 of 2", "sending…", "waiting", "esc stops after the current step")
+	done := make(chan tea.Msg, 1)
+	go func() { done <- next() }()
 	select {
 	case <-started:
 	case <-time.After(3 * time.Second):
@@ -144,18 +142,25 @@ func TestScenarioCancelsActiveTransport(t *testing.T) {
 	if send(m, "n") != nil {
 		t.Fatal("started editing during a run")
 	}
-	wantScreen(t, m, "Wait for the running request")
+	// esc stops after the current step; a second esc stops it now.
+	press(m, "esc")
+	wantScreen(t, m, "Stopping after the current step", "esc again stops now")
+	select {
+	case <-done:
+		t.Fatal("the first esc cut the current step short")
+	case <-time.After(50 * time.Millisecond):
+	}
 	press(m, "esc")
 	select {
 	case msg := <-done:
-		m.Update(msg)
+		run(m, func() tea.Msg { return msg })
 	case <-time.After(3 * time.Second):
 		t.Fatal("cancelling did not stop the transport")
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("calls=%d", calls.Load())
 	}
-	wantScreen(t, m, "cancelled")
+	wantScreen(t, m, "Wait cancelled", "not sent")
 }
 
 func TestScenarioAsksBeforeFollowingAProductionRedirect(t *testing.T) {
@@ -168,11 +173,11 @@ func TestScenarioAsksBeforeFollowingAProductionRedirect(t *testing.T) {
 		}
 		io.WriteString(w, `{}`)
 	}, false)
-	press(m, "r", "y")
+	press(m, "s", "y")
 	if calls.Load() != 1 {
 		t.Fatalf("calls=%d", calls.Load())
 	}
-	wantScreen(t, m, "Send to production?", "/redirected")
+	wantScreen(t, m, "Send this request to production?", "/redirected")
 	rejectScreen(t, m, "token=")
 	press(m, "esc")
 	if calls.Load() != 1 {
@@ -218,16 +223,30 @@ func TestScenarioLoginApprovalForTheCLI(t *testing.T) {
 	}
 	runCLI(4)
 	m := newModel(t, root, 160, 50)
-	press(m, "3", "a")
-	wantScreen(t, m, "Approve protected logins?", "/custom", server.URL+"/me", "Authorization")
-	press(m, "esc")
+	approve := func() {
+		press(m, ":")
+		moveTo(t, m, "Check")
+		press(m, "enter")
+		wantScreen(t, m, "Step 1 logs in to", "needs approval")
+		moveTo(t, m, "Approve step 1…")
+		press(m, "enter")
+	}
+	press(m, "3")
+	approve()
+	wantScreen(t, m, "Step 1 logs in to staging", "Step 1 · GET /login · Case", "Credential", "••••••••", "/custom", "Destination", server.URL+"/me", strings.TrimPrefix(server.URL, "http://")+". Nothing is sent", "until you choose")
+	if !selected(m, "Cancel, don't approve") {
+		t.Fatal("cancel is not selected first")
+	}
+	press(m, "y", "enter")
 	runCLI(4)
-	press(m, "a", "y")
+	approve()
+	moveTo(t, m, "Approve step 1 for this scenario")
+	press(m, "enter")
 	runCLI(0)
 	if !authenticated.Load() {
 		t.Fatal("the CLI did not attach the approved token")
 	}
-	press(m, "r")
+	press(m, "s")
 	wantScreen(t, m, "Passed")
 	rejectScreen(t, m, token)
 }
@@ -238,16 +257,19 @@ func TestSharedRequestNamesItsScenariosBeforeSaving(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newModel(t, root, 160, 50)
-	press(m, "2")
 	wantScreen(t, m, "Used by", "Affected")
 	press(m, "enter", "enter", "ctrl+u")
 	typeText(m, "/changed")
 	press(m, "enter", "ctrl+s")
 	wantScreen(t, m, "Change a shared request?", "Affected")
+	if !selected(m, "Keep editing") {
+		t.Fatal("saving is selected first")
+	}
+	press(m, "y", "enter")
 	if before, _ := project.GetCase(root, c.ID); before.Request.URL == "/changed" {
 		t.Fatal("saved before confirming")
 	}
-	press(m, "y")
+	press(m, "ctrl+s", "down", "enter")
 	if after, _ := project.GetCase(root, c.ID); after.Request.URL != "/changed" {
 		t.Fatal("confirmed save did not write")
 	}
@@ -262,21 +284,22 @@ func TestHistoryPinViewAndCompare(t *testing.T) {
 	a, _ := project.SendCase(context.Background(), root, "local", c.ID, nil, project.SendOptions{})
 	b, _ := project.SendCase(context.Background(), root, "staging", c.ID, nil, project.SendOptions{})
 	m := newModel(t, root, 160, 50)
-	press(m, "4")
-	wantScreen(t, m, "2 runs", "failed")
-	press(m, "p")
-	wantScreen(t, m, "Pinned", "◆")
+	press(m, "2")
+	wantScreen(t, m, "History 2", "✕ ---")
+	press(m, ":", "down", "enter")
+	wantScreen(t, m, "Pinned", "Recent")
 	run, _ := project.GetRun(root, b.RunID)
 	if !run.Pinned {
 		t.Fatal("not pinned")
 	}
 	press(m, "enter")
-	wantScreen(t, m, "Run "+b.RunID[:8], "failed")
-	press(m, "esc", "c", "j")
-	wantScreen(t, m, "comparing from here")
-	press(m, "c")
-	wantScreen(t, m, "Comparison", "Before", "After")
-	press(m, "esc", ":")
+	wantScreen(t, m, "Request", "failed")
+	press(m, "esc", "space", "j", "space")
+	wantScreen(t, m, "◆", "2 marked. Enter compares them.")
+	press(m, "enter")
+	wantScreen(t, m, "Compare", "Before", "After")
+	press(m, "esc", "esc")
+	press(m, ":")
 	typeText(m, "compare two runs by id")
 	press(m, "enter", "ctrl+u")
 	typeText(m, a.RunID+" missing")
@@ -285,7 +308,7 @@ func TestHistoryPinViewAndCompare(t *testing.T) {
 	press(m, "ctrl+u")
 	typeText(m, a.RunID+" "+b.RunID)
 	press(m, "enter")
-	wantScreen(t, m, "Comparison")
+	wantScreen(t, m, "Compare")
 	for i := 0; i < 25; i++ {
 		press(m, "j")
 	}
@@ -307,7 +330,7 @@ func TestScenarioReportReopensFromHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newModel(t, root)
-	press(m, "4")
+	press(m, "2")
 	wantScreen(t, m, "scenario", "Workflow")
 	press(m, "enter")
 	wantScreen(t, m, "Passed", "one", "passed")
@@ -316,15 +339,117 @@ func TestScenarioReportReopensFromHistory(t *testing.T) {
 func TestCtrlCDuringAProductionPromptStopsTheScenario(t *testing.T) {
 	var calls atomic.Int32
 	_, m := productionScenario(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); io.WriteString(w, `{}`) }, true)
-	press(m, "r")
-	wantScreen(t, m, "Send to production?")
+	press(m, "s")
+	wantScreen(t, m, "Send this request to production?")
 	press(m, "ctrl+c")
 	if calls.Load() != 0 {
 		t.Fatal("sent after cancelling")
 	}
-	wantScreen(t, m, "Failed", "scenario cancelled")
+	wantScreen(t, m, "Production cancelled", "0 sent")
 	rejectScreen(t, m, "Running Production")
 	// Nothing is left running: a new run starts normally.
-	press(m, "esc", "r")
-	wantScreen(t, m, "Send to production?")
+	press(m, "esc", "s")
+	wantScreen(t, m, "Send this request to production?")
+}
+
+func TestScenarioWriteStepInProductionNeedsTheNameTyped(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); io.WriteString(w, `{}`) }))
+	defer server.Close()
+	root, _ := scenarioWorkspace(t, server.URL, "production")
+	post := saveCase(t, root, "Create", project.RequestDraft{Module: "api", Method: "POST", URL: "/pets"})
+	if _, err := project.SaveScenario(root, project.Scenario{ID: uuid.NewString(), Name: "Write", Steps: []project.ScenarioStep{{ID: "one", CaseID: post.ID}}}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(t, root, 160, 50)
+	press(m, "e")
+	moveTo(t, m, "production")
+	press(m, "enter", "3", "s")
+	wantScreen(t, m, "POST /pets changes data in production", "Nothing is sent until the name matches")
+	press(m, "y", "enter")
+	typeText(m, "prod")
+	press(m, "enter")
+	wantScreen(t, m, "✕ does not match production")
+	if calls.Load() != 0 {
+		t.Fatal("sent before the name matched")
+	}
+	press(m, "ctrl+u")
+	typeText(m, "production")
+	press(m, "enter")
+	if calls.Load() != 1 {
+		t.Fatalf("calls=%d", calls.Load())
+	}
+	wantScreen(t, m, "Write passed")
+	// esc at the gate stops the run and says nothing was sent.
+	press(m, "esc", "s", "esc")
+	wantScreen(t, m, "Write cancelled", "0 sent · 1 not sent")
+	if calls.Load() != 1 {
+		t.Fatal("cancelled write was sent")
+	}
+}
+
+func TestScenarioStopsAfterTheCurrentStep(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); io.WriteString(w, `{}`) }))
+	defer server.Close()
+	root, c := scenarioWorkspace(t, server.URL, "staging")
+	project.SaveScenario(root, project.Scenario{ID: uuid.NewString(), Name: "Three", Steps: []project.ScenarioStep{{ID: "one", CaseID: c.ID}, {ID: "two", CaseID: c.ID}, {ID: "three", CaseID: c.ID}}}, "", false)
+	m := newModel(t, root, 160, 50)
+	press(m, "3")
+	// Step 1 is sending when esc is pressed: it finishes, nothing follows.
+	_, next := m.Update(send(m, "s")())
+	press(m, "esc")
+	run(m, next)
+	if calls.Load() != 1 {
+		t.Fatalf("calls=%d", calls.Load())
+	}
+	wantScreen(t, m, "Three cancelled at step 1", "1 sent · 2 not sent", "sent before the stop", "not sent")
+}
+
+func TestScenarioFailureExplainsAndRunsAgainFromTheFailedStep(t *testing.T) {
+	var requests []string
+	var failing atomic.Bool
+	failing.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/check" && failing.Load() {
+			w.WriteHeader(http.StatusNotFound)
+		}
+		io.WriteString(w, `{"id":"made-`+strconv.Itoa(len(requests))+`"}`)
+	}))
+	defer server.Close()
+	root, _ := scenarioWorkspace(t, server.URL, "staging")
+	make := saveCase(t, root, "Make", project.RequestDraft{Module: "api", Method: "POST", URL: "/make"})
+	check := saveCase(t, root, "Check", project.RequestDraft{Module: "api", Method: "GET", URL: "/check?id={{id}}"})
+	check.Validation = map[string]any{"assertions": []any{map[string]any{"kind": "status-equals", "value": 200}}}
+	check, err := project.SaveCase(root, check.Case, check.Revision, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.SaveScenario(root, project.Scenario{ID: uuid.NewString(), Name: "Order", Steps: []project.ScenarioStep{
+		{ID: "make", CaseID: make.ID, Extracts: map[string]string{"id": "/id"}},
+		{ID: "check", CaseID: check.ID, Bindings: map[string]project.ScenarioBinding{"id": {StepID: "make", Extract: "id"}}},
+		{ID: "after", CaseID: make.ID},
+	}}, "", false)
+	m := newModel(t, root, 160, 50)
+	press(m, "3", "s")
+	wantScreen(t, m, "Order failed at step 2", "1 passed · 1 failed · 1 skipped", "skipped so they don't act on bad data", "Expected  200", "Actual    404", "run again…")
+	press(m, "enter")
+	wantScreen(t, m, "Run Order again", "Step 2 failed last time.", "From step 2", "reuses id", "All steps", "sends step 1 again")
+	if !selected(m, "From step 2") {
+		t.Fatal("from the failed step is not selected")
+	}
+	failing.Store(false)
+	press(m, "enter")
+	if len(requests) != 4 || requests[2] != "/check?id=made-1" || requests[3] != "/make" {
+		t.Fatalf("%v", requests)
+	}
+	wantScreen(t, m, "Order passed", "reused from the last run")
+	// All steps sends from the start.
+	failing.Store(true)
+	press(m, "esc", "s", "enter", "j", "enter")
+	if len(requests) != 8 || requests[6] != "/make" {
+		t.Fatalf("%v", requests)
+	}
 }

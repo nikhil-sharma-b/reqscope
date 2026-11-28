@@ -52,7 +52,7 @@ func saveCase(t *testing.T, root, name string, d project.RequestDraft) project.C
 	return c
 }
 
-func TestProductionSendAsksFirstAndHidesTheDraft(t *testing.T) {
+func TestProductionSendAsksFirst(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; io.WriteString(w, "searchable response") }))
 	defer server.Close()
@@ -66,12 +66,12 @@ func TestProductionSendAsksFirstAndHidesTheDraft(t *testing.T) {
 	press(m, "e")
 	moveTo(t, m, "production")
 	press(m, "enter")
-	wantScreen(t, m, "Requests now go to production")
+	wantScreen(t, m, "Now sending to production")
 	press(m, "n")
 	typeText(m, "/?token=ordinary")
 	press(m, "enter", "s")
-	wantScreen(t, m, "Send to production?", "GET  "+server.URL)
-	rejectScreen(t, m, "token=")
+	wantScreen(t, m, "Send this request to production?", "It only reads data. Press y to send or esc to cancel.", server.URL)
+	rejectScreen(t, m, "? all keys")
 	press(m, "esc")
 	wantScreen(t, m, "Not sent")
 	if calls != 0 {
@@ -102,7 +102,7 @@ func TestSendMatchesTheCLIByteForByte(t *testing.T) {
 	saveCase(t, root, "Parity", d)
 	// A narrow terminal shows one pane; the response takes over after a send.
 	m := newModel(t, root, 90, 30)
-	press(m, "2", "enter", "s")
+	press(m, "enter", "s")
 	if first, second := <-received, <-received; first != second || first != `POST /v1/items?q=one&q=two a,b {"name":"edited"}` {
 		t.Fatalf("%q != %q", first, second)
 	}
@@ -127,16 +127,16 @@ func TestRunningRequestCanBeCancelled(t *testing.T) {
 	root := workspace(t, server.URL, "staging", false)
 	saveCase(t, root, "Slow", project.RequestDraft{Module: "api", Method: "GET", URL: "/"})
 	m := newModel(t, root)
-	press(m, "2", "enter")
+	press(m, "enter")
 	prepare := send(m, "s")
 	_, transport := m.Update(prepare())
 	done := make(chan any, 1)
 	go func() { done <- transport() }()
 	<-started
-	wantScreen(t, m, "Sending GET request", "esc cancel")
+	wantScreen(t, m, "Response · sending", "esc cancel")
 	press(m, "esc")
 	m.Update(<-done)
-	wantScreen(t, m, "request cancelled")
+	wantScreen(t, m, "Response · cancelled", "Cancelled")
 }
 
 func TestUploadReferenceMatchesTheCLI(t *testing.T) {
@@ -152,13 +152,13 @@ func TestUploadReferenceMatchesTheCLI(t *testing.T) {
 	d := project.RequestDraft{Module: "api", Method: "POST", URL: "/", BodyType: "multipart", Form: []project.FormField{{Name: "tag", Value: "one"}, {Name: "tag", Value: "two"}}}
 	saveCase(t, root, "Upload", d)
 	m := newModel(t, root)
-	press(m, "2", "enter", "f")
+	press(m, "enter", "f")
 	wantScreen(t, m, "Attach a file", "Which form field")
 	press(m, "enter")
 	wantScreen(t, m, "Choose a file", "a-upload.bin")
 	moveTo(t, m, "a-upload.bin")
 	press(m, "enter")
-	wantScreen(t, m, "Attached a-upload.bin", "file    @a-upload.bin")
+	wantScreen(t, m, "Attached a-upload.bin", "file             @a-upload.bin")
 	press(m, "s")
 	d.Form = append(d.Form, project.FormField{Name: "file", File: path})
 	b, _ := json.Marshal(d)
@@ -190,16 +190,15 @@ func TestFormBuildsTheRequestAndSavesIt(t *testing.T) {
 	press(m, "enter", "a")
 	typeText(m, "q=two")
 	press(m, "enter")
-	wantScreen(t, m, "https://api.example.test/v1/items/42")
-	rejectScreen(t, m, "q=one")
+	wantScreen(t, m, "https://api.example.test/v1/items/42?q=one&q=two", "Query  ?name=value in the URL")
 	press(m, "m", "m")
 	wantScreen(t, m, "PUT")
 	press(m, "ctrl+s")
-	wantScreen(t, m, "Save request")
+	wantScreen(t, m, "name:", "Name this request")
 	press(m, "ctrl+u")
 	typeText(m, "Items")
 	press(m, "enter")
-	wantScreen(t, m, "Saved “Items”")
+	wantScreen(t, m, "✓ Saved", "saved · Items")
 	cases, _ := project.Cases(root)
 	if len(cases) != 1 {
 		t.Fatalf("%d saved requests", len(cases))
@@ -214,15 +213,15 @@ func TestSavedRequestEditsAreProtectedUntilSaved(t *testing.T) {
 	root := workspace(t, "https://api.example.test", "staging", false)
 	c := saveCase(t, root, "Items", project.RequestDraft{Module: "api", Method: "GET", URL: "/items", Variables: map[string]string{"name": "kept"}})
 	m := newModel(t, root)
-	press(m, "2", "enter", "enter", "ctrl+u")
+	press(m, "enter", "enter", "ctrl+u")
 	typeText(m, "/edited")
 	press(m, "enter")
-	wantScreen(t, m, "Items  edited")
-	// Drafts outlive leaving the screen.
-	press(m, "esc")
-	wantScreen(t, m, "edited")
+	wantScreen(t, m, "edited · Items")
+	// Drafts outlive switching place.
+	press(m, "1")
+	wantScreen(t, m, "unsaved")
 	press(m, "q")
-	wantScreen(t, m, "Quit without saving?", "Items")
+	wantScreen(t, m, "Quit Reqscope?", "Items", "Keep working")
 	press(m, "esc", "enter")
 	wantScreen(t, m, "/edited")
 	press(m, "ctrl+s")
@@ -230,7 +229,9 @@ func TestSavedRequestEditsAreProtectedUntilSaved(t *testing.T) {
 	if current.Request.URL != "/edited" || current.Request.Variables["name"] != "kept" {
 		t.Fatalf("%+v", current.Request)
 	}
-	press(m, "esc", "c")
+	press(m, "esc", ":")
+	moveTo(t, m, "Duplicate")
+	press(m, "enter")
 	if cases, _ := project.Cases(root); len(cases) != 2 {
 		t.Fatalf("duplicate made %d", len(cases))
 	}
@@ -240,7 +241,12 @@ func TestSavedRequestEditsAreProtectedUntilSaved(t *testing.T) {
 	if cmd := send(m, "q"); cmd != nil {
 		t.Fatal("quit skipped the unsaved-edits question")
 	}
-	if cmd := send(m, "y"); cmd == nil {
+	if cmd := send(m, "y"); cmd != nil {
+		t.Fatal("a letter answered the quit question")
+	}
+	send(m, "down")
+	send(m, "down")
+	if cmd := send(m, "enter"); cmd == nil {
 		t.Fatal("confirmed quit did not exit")
 	}
 	if current, _ := project.GetCase(root, c.ID); current.Request.URL != "/edited" {
@@ -264,11 +270,12 @@ func TestSavedRequestRunsLikeTheCLIAndReportsChecks(t *testing.T) {
 		t.Fatalf("%d %s %s", code, &out, &diag)
 	}
 	m := newModel(t, root)
-	press(m, "2", "r")
+	press(m, "s")
 	if calls != 2 {
 		t.Fatalf("calls=%d", calls)
 	}
-	wantScreen(t, m, "case input", "status-equals failed", "1 check failed", "Sent as saved")
+	// The run stays on Endpoints; its result lands on the row and in the hint bar.
+	wantScreen(t, m, "Runner", "✕ 1 check", "✕ Runner: status = 201 failed")
 }
 
 func TestOpeningAnotherEndpointKeepsEachDraft(t *testing.T) {
@@ -280,12 +287,12 @@ func TestOpeningAnotherEndpointKeepsEachDraft(t *testing.T) {
 	}
 	m := newModel(t, root)
 	press(m, "enter")
-	wantScreen(t, m, "GET /first", "limit", "e.g. 5")
+	wantScreen(t, m, "GET /first", "limit", "5  (example)")
 	moveTo(t, m, "limit")
 	press(m, "enter")
-	// The suggestion is offered as the starting value.
-	wantScreen(t, m, "5")
-	press(m, "ctrl+u")
+	// The suggestion is the value it is added with.
+	wantScreen(t, m, "limit added to the query")
+	press(m, "enter", "ctrl+u")
 	typeText(m, "9")
 	press(m, "enter", "esc", "j", "enter")
 	wantScreen(t, m, "GET /second")

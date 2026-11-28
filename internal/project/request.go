@@ -1,13 +1,20 @@
 package project
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
+	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -56,6 +63,8 @@ type SendOptions struct {
 	Credentials     *Credentials
 	Interactive     bool
 	Confirmation    string
+	// NoRedirects returns a redirect as the response instead of following it.
+	NoRedirects bool
 }
 type PreparedRequest struct {
 	Method         string `json:"method"`
@@ -66,6 +75,7 @@ type PreparedRequest struct {
 	review         AccessReview
 	draft          RequestDraft
 	form           []preparedFormField
+	reopen         RequestDraft
 }
 type Exchange struct {
 	RunID         string        `json:"runId,omitempty"`
@@ -83,6 +93,23 @@ type Exchange struct {
 	Binary        bool          `json:"binary"`
 	BodyWithheld  bool          `json:"bodyWithheld,omitempty"`
 	Truncated     bool          `json:"truncated"`
+	// Contract compares the response with its operation, when it has one.
+	Contract *ContractResult `json:"contract,omitempty"`
+	// Failure names why no response came back.
+	Failure *TransportFailure `json:"failure,omitempty"`
+	// SecretInResponse names a credential sent with the request that came
+	// back in the response. The response is redacted and never stored.
+	SecretInResponse *SecretLeak `json:"secretInResponse,omitempty"`
+}
+
+// TransportFailure is why a request got no response. Kind is timeout, dns,
+// refused, tls, closed or other; Detail refines tls: self-signed,
+// untrusted, expired, invalid, wrong-host, not-tls or handshake.
+type TransportFailure struct {
+	Kind      string `json:"kind"`
+	Host      string `json:"host,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	TimeoutMS int64  `json:"timeoutMs,omitempty"`
 }
 
 func interpolate(raw string, vars map[string]string) (string, error) {
@@ -119,7 +146,7 @@ func expandVariables(raw string, vars map[string]string, active map[string]bool,
 		}
 		v, ok := vars[name]
 		if !ok {
-			return "", Fail("invalid_input", "undefined variable %q", name)
+			return "", failMissing(Missing{Kind: "variable", Name: name}, "invalid_input", "undefined variable %q", name)
 		}
 		if active[name] {
 			return "", Fail("invalid_input", "cyclic variables")
@@ -149,10 +176,10 @@ func requestAccess(root, env, module, target string, interactive bool) (AccessRe
 	if err != nil {
 		return r, err
 	}
-	if r.Origins[module] == "" || origin != r.Origins[module] {
-		return r, Fail("access_denied", "destination is outside the configured environment origin")
+	if r.Origins[module] != "" && origin == r.Origins[module] || slices.Contains(r.Approved, origin) {
+		return r, nil
 	}
-	return r, nil
+	return r, failMissing(Missing{Kind: "origin", Name: origin}, "access_denied", "destination is outside the configured environment origin")
 }
 func PrepareRequest(root, env string, d RequestDraft, interactive bool) (PreparedRequest, error) {
 	return PrepareRequestWithCredentials(root, env, d, interactive, DefaultCredentials)
@@ -249,6 +276,23 @@ func prepareRequestSnapshot(root, env string, d RequestDraft, interactive bool, 
 			return p, err
 		}
 		paths[name] = v
+	}
+	reopen := RequestDraft{Method: d.Method, Module: d.Module, EndpointID: d.EndpointID, Path: maps.Clone(paths),
+		BodyType: d.BodyType, TimeoutMS: d.TimeoutMS, MaxBodyBytes: d.MaxBodyBytes, MaxRedirects: d.MaxRedirects}
+	reopen.URL, _, _ = strings.Cut(raw, "?")
+	reopen.URL, _, _ = strings.Cut(reopen.URL, "#")
+	if parsed.User != nil {
+		reopen.URL = ""
+	}
+	for _, name := range slices.Sorted(maps.Keys(query)) {
+		for _, value := range query[name] {
+			reopen.Query = append(reopen.Query, RequestField{Name: name, Value: value})
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(headers)) {
+		for _, value := range headers[name] {
+			reopen.Headers = append(reopen.Headers, RequestField{Name: name, Value: value})
+		}
 	}
 	if endpoint != nil {
 		if err = serializeContract(*endpoint, paths, query, headers); err != nil {
@@ -382,7 +426,8 @@ func prepareRequestSnapshot(root, env string, d RequestDraft, interactive bool, 
 		URL, Body, Grant string
 		Header           http.Header
 	}{d, u.String(), body, r.Fingerprint, headers})
-	p = PreparedRequest{Method: method, URL: SanitizedDestination(u.String()), Classification: r.Classification, Fingerprint: Digest(data), request: req, review: r, draft: d, form: form}
+	reopen.Method, reopen.ContentType = method, d.ContentType
+	p = PreparedRequest{Method: method, URL: SanitizedDestination(u.String()), Classification: r.Classification, Fingerprint: Digest(data), request: req, review: r, draft: d, form: form, reopen: reopen}
 	return p, nil
 }
 func SanitizedDestination(raw string) string {
@@ -407,6 +452,7 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 	}
 	var p PreparedRequest
 	var used []localCredential
+	var bodyTemplate string
 	defer func() {
 		err = c.SanitizeError(err)
 		result.RunID = id
@@ -423,6 +469,11 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 			result.Destination = c.Sanitize(SanitizedDestination(p.URL))
 		}
 		c.sanitizeExchange(&result, used)
+		if result.SecretInResponse != nil {
+			// A response that held a secret is kept out of History.
+			result.RunID = ""
+			return
+		}
 		request := c.historyRequestEvidence(p, d, used)
 		input, _ := json.Marshal(struct {
 			Draft      RequestDraft
@@ -435,6 +486,13 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 		}
 		contract, _ := json.Marshal(endpoint)
 		r := Run{ScenarioRunID: opts.scenarioRunID, StepID: opts.stepID, ID: id, CaseID: opts.CaseID, Environment: c.Sanitize(env), StartedAt: started.UTC(), InputDigest: inputDigest, ContractDigest: Digest(contract), Request: request, Response: result, Outcome: "completed"}
+		if endpoint != nil {
+			r.Route = c.Sanitize(endpoint.Path)
+		}
+		if p.request != nil {
+			replay, omitted := c.reopenEvidence(p, request, bodyTemplate, used)
+			r.reopen, r.reopenOmitted = &replay, omitted
+		}
 		if err != nil {
 			r.Outcome = "failed"
 			r.Error = err.Error()
@@ -475,6 +533,9 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 	if opts.Interactive && p.Classification == "production" && opts.Confirmation != p.Fingerprint {
 		return Exchange{}, Fail("access_denied", "production send requires confirmation of the current request")
 	}
+	if p.draft.BodyFile == "" && p.draft.BodyType != "form" && p.draft.BodyType != "multipart" && p.request.ContentLength <= 1<<20 {
+		bodyTemplate, _ = ioRequestBody(p.request)
+	}
 	used, err = c.attach(root, env, p)
 	if err != nil {
 		return Exchange{}, err
@@ -498,6 +559,9 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 	transport.DisableKeepAlives = true
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if opts.NoRedirects {
+			return http.ErrUseLastResponse
+		}
 		if len(via) > redirects {
 			return Fail("transport_error", "redirect limit exceeded")
 		}
@@ -569,7 +633,7 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 	start := time.Now()
 	response, err := client.Do(p.request.WithContext(ctx))
 	if err != nil {
-		return Exchange{Transport: "failed"}, transportError(ctx, err)
+		return Exchange{Transport: "failed", Failure: transportFailure(ctx, err, p.request.URL, timeout, c)}, transportError(ctx, err)
 	}
 	defer response.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(response.Body, capBytes))
@@ -589,6 +653,7 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 	if !result.Binary {
 		result.Body = string(b)
 	}
+	result.SecretInResponse = c.secretIn(result, used)
 	var captureErr error
 	if opts.captureResponse != nil {
 		captureErr = opts.captureResponse(&result)
@@ -601,10 +666,14 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 		return result, protectErr
 	}
 	result.Checks = responseChecks(result, v, endpoint)
+	result.Contract = CheckResponseContract(endpoint, result)
 	if redactProtected != nil {
 		redactProtected()
+		// Values seen before redaction are not repeated after it.
+		hideContractValues(result.Contract)
 	}
 	c.sanitizeExchange(&result, used)
+	explainChecks(result.Checks, responseChecks(result, v, endpoint))
 	if captureErr != nil {
 		return result, captureErr
 	}
@@ -615,6 +684,73 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 	}
 	return result, nil
 }
+
+// transportFailure names the cause of a failed request in terms a person
+// can act on. A cancelled request has no failure: the person stopped it.
+func transportFailure(ctx context.Context, err error, u *url.URL, timeout time.Duration, c *Credentials) *TransportFailure {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return nil
+	}
+	host := u.Hostname()
+	f := &TransportFailure{Kind: "other", Host: host}
+	var (
+		dns      *net.DNSError
+		netErr   net.Error
+		unknown  x509.UnknownAuthorityError
+		invalid  x509.CertificateInvalidError
+		hostname x509.HostnameError
+		record   tls.RecordHeaderError
+	)
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()):
+		f.Kind, f.TimeoutMS = "timeout", timeout.Milliseconds()
+	case errors.As(err, &dns):
+		f.Kind = "dns"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		f.Kind = "refused"
+		port := u.Port()
+		if port == "" {
+			port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+		}
+		f.Host = net.JoinHostPort(host, port)
+	case errors.As(err, &unknown):
+		f.Kind, f.Detail = "tls", "untrusted"
+		if unknown.Cert != nil && bytes.Equal(unknown.Cert.RawIssuer, unknown.Cert.RawSubject) {
+			f.Detail = "self-signed"
+		}
+	case errors.As(err, &invalid):
+		f.Kind, f.Detail = "tls", "invalid"
+		if invalid.Reason == x509.Expired {
+			f.Detail = "expired"
+		}
+	case errors.As(err, &hostname):
+		f.Kind, f.Detail = "tls", "wrong-host"
+	case errors.As(err, &record):
+		f.Kind, f.Detail = "tls", "not-tls"
+	case strings.Contains(err.Error(), "tls:"):
+		f.Kind, f.Detail = "tls", "handshake"
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET):
+		f.Kind = "closed"
+	}
+	f.Host = c.Sanitize(f.Host)
+	return f
+}
+
+// hideContractValues keeps the shape of each mismatch but drops the value
+// the response carried.
+func hideContractValues(r *ContractResult) {
+	if r == nil {
+		return
+	}
+	for i := range r.Checks {
+		for j := range r.Checks[i].Mismatches {
+			if m := &r.Checks[i].Mismatches[j]; m.hidden != "" {
+				m.Actual = m.hidden
+			}
+		}
+	}
+}
+
 func transportError(ctx context.Context, err error) error {
 	var pe *Error
 	if errors.As(err, &pe) {

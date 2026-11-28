@@ -14,11 +14,13 @@ import (
 
 	"github.com/google/uuid"
 	"go.yaml.in/yaml/v3"
+	"golang.org/x/sys/unix"
 )
 
 // Specification retains the original bytes and normalized import base for refresh.
 type Specification struct {
 	EmbeddedName     string            `json:"embeddedName,omitempty" yaml:"embeddedName,omitempty"`
+	DiscoveryURL     string            `json:"-" yaml:"discoveryUrl,omitempty"`
 	LocalDocuments   map[string][]byte `json:"localDocuments,omitempty" yaml:"localDocuments,omitempty"`
 	DeletedEndpoints []Endpoint        `json:"deletedEndpoints,omitempty" yaml:"deletedEndpoints,omitempty"`
 	ID               string            `json:"id" yaml:"id"`
@@ -55,13 +57,29 @@ type Schema struct {
 }
 type resolver struct {
 	embeddedName string
+	discoveryURL string
 	retainedOnly bool
 	root         string
 	documents    map[string][]byte
 	parsed       map[string]any
+	refChain     []string
 	bytes        int
 	nodes        int
 	fetch        func(string) ([]byte, error)
+}
+
+type ImportIssue string
+
+const (
+	ImportLimit            ImportIssue = "limit"
+	ImportSize             ImportIssue = "size"
+	ImportCycle            ImportIssue = "cycle"
+	ImportMissingReference ImportIssue = "missing_reference"
+	ImportDiscovery        ImportIssue = "discovery_needed"
+)
+
+func importFailure(issue ImportIssue, format string, args ...any) error {
+	return &Error{Code: "invalid_input", Message: fmt.Sprintf(format, args...), ImportIssue: issue}
 }
 
 func (r *resolver) read(name string) (any, error) {
@@ -72,7 +90,7 @@ func (r *resolver) read(name string) (any, error) {
 		return nil, Fail("invalid_input", "reference must target a retained source document")
 	}
 	if len(r.documents) >= 64 {
-		return nil, Fail("invalid_input", "reference file limit of 64 exceeded")
+		return nil, importFailure(ImportLimit, "reference file limit of 64 exceeded")
 	}
 	if r.fetch != nil {
 		b, err := r.fetch(name)
@@ -81,7 +99,7 @@ func (r *resolver) read(name string) (any, error) {
 		}
 		r.bytes += len(b)
 		if r.bytes > 10*1024*1024 {
-			return nil, Fail("invalid_input", "import exceeds 10 MiB")
+			return nil, importFailure(ImportSize, "import exceeds 10 MiB")
 		}
 		var v any
 		if err = Decode(b, &v); err != nil {
@@ -102,18 +120,26 @@ func (r *resolver) read(name string) (any, error) {
 	if err = safePath(r.root, rel); err != nil {
 		return nil, err
 	}
-	f, err := os.Open(name)
+	fd, err := unix.Open(name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, Fail("invalid_input", "missing reference %s: %v", rel, err)
+		return nil, importFailure(ImportMissingReference, "missing reference %s: %v", rel, err)
 	}
+	f := os.NewFile(uintptr(fd), name)
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 10*1024*1024+1))
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, Fail("invalid_input", "source document %s must be a regular file", rel)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, int64(10*1024*1024-r.bytes+1)))
 	if err != nil {
 		return nil, err
 	}
 	r.bytes += len(b)
 	if r.bytes > 10*1024*1024 {
-		return nil, Fail("invalid_input", "import exceeds 10 MiB")
+		return nil, importFailure(ImportSize, "import exceeds 10 MiB")
 	}
 	var v any
 	if err = Decode(b, &v); err != nil {
@@ -130,7 +156,7 @@ func (r *resolver) read(name string) (any, error) {
 func (r *resolver) resolve(v any, file string, stack map[string]bool, depth int) (any, error) {
 	r.nodes++
 	if depth > 64 || r.nodes > 100000 {
-		return nil, Fail("invalid_input", "reference traversal limit exceeded")
+		return nil, importFailure(ImportLimit, "reference traversal limit exceeded")
 	}
 	switch v := v.(type) {
 	case map[string]any:
@@ -155,10 +181,13 @@ func (r *resolver) resolve(v any, file string, stack map[string]bool, depth int)
 			}
 			identity := target + "#" + u.Fragment
 			if stack[identity] {
-				return nil, Fail("invalid_input", "reference cycle at %s", ref)
+				return nil, importFailure(ImportCycle, "reference cycle: %s → %s", strings.Join(r.refChain, " → "), ref)
 			}
 			value, err := r.read(target)
 			if err != nil {
+				if failure, ok := err.(*Error); ok && failure.Missing != nil && failure.Missing.Kind == "source" {
+					return nil, importFailure(ImportMissingReference, "missing reference %s (HTTP 404)", failure.Missing.Name)
+				}
 				return nil, err
 			}
 			if u.Fragment != "" {
@@ -171,23 +200,25 @@ func (r *resolver) resolve(v any, file string, stack map[string]bool, depth int)
 					if array, yes := value.([]any); yes {
 						index, err := strconv.Atoi(part)
 						if err != nil || index < 0 || index >= len(array) {
-							return nil, Fail("invalid_input", "missing reference pointer %q", ref)
+							return nil, importFailure(ImportMissingReference, "missing reference pointer %q in %s", ref, filepath.Base(target))
 						}
 						value = array[index]
 						continue
 					}
 					obj, yes := value.(map[string]any)
 					if !yes {
-						return nil, Fail("invalid_input", "missing reference pointer %q", ref)
+						return nil, importFailure(ImportMissingReference, "missing reference pointer %q in %s", ref, filepath.Base(target))
 					}
 					value, ok = obj[part]
 					if !ok {
-						return nil, Fail("invalid_input", "missing reference pointer %q", ref)
+						return nil, importFailure(ImportMissingReference, "missing reference pointer %q in %s", ref, filepath.Base(target))
 					}
 				}
 			}
 			stack[identity] = true
+			r.refChain = append(r.refChain, ref)
 			resolved, err := r.resolve(value, target, stack, depth+1)
+			r.refChain = r.refChain[:len(r.refChain)-1]
 			delete(stack, identity)
 			if err != nil {
 				return nil, err
@@ -203,7 +234,8 @@ func (r *resolver) resolve(v any, file string, stack map[string]bool, depth int)
 				result[k] = x
 			}
 		}
-		for k, x := range v {
+		for _, k := range keys(v) {
+			x := v[k]
 			if k == "$ref" {
 				continue
 			}
@@ -306,7 +338,7 @@ func importResolvedSpecification(root, abs, mode string, r *resolver, v any, pre
 	if err := validateContractFields(base, "contract"); err != nil {
 		return s, err
 	}
-	s = Specification{EmbeddedName: r.embeddedName, ID: uuid.NewString(), ModuleID: uuid.NewString(), Mode: mode, Location: abs, Version: version, Documents: r.documents, Base: base, Endpoints: []Endpoint{}, Schemas: []Schema{}, Diagnostics: []string{}, Complete: false}
+	s = Specification{EmbeddedName: r.embeddedName, DiscoveryURL: r.discoveryURL, ID: uuid.NewString(), ModuleID: uuid.NewString(), Mode: mode, Location: abs, Version: version, Documents: r.documents, Base: base, Endpoints: []Endpoint{}, Schemas: []Schema{}, Diagnostics: []string{}, Complete: false}
 	// Import inspection does not perform response validation.
 	s.Diagnostics = append(s.Diagnostics, "Contract inspection only; response schema validation is not implemented")
 	context := map[string]any{}
@@ -379,6 +411,21 @@ func importResolvedSpecification(root, abs, mode string, r *resolver, v any, pre
 	if preview {
 		return s, nil
 	}
+	return SaveImportedSpecification(root, "", s)
+}
+
+// SaveImportedSpecification writes a preview prepared by the importer. If
+// projectName is set, the project and its first specification are created
+// in the same transaction.
+func SaveImportedSpecification(root, projectName string, s Specification) (Specification, error) {
+	if projectName != "" {
+		_, err := initProject(root, projectName, false, &s)
+		return s, err
+	}
+	spec, err := specificationChange(&s)
+	if err != nil {
+		return s, err
+	}
 	snapshot, err := Load(root)
 	if err != nil {
 		return s, err
@@ -386,20 +433,30 @@ func importResolvedSpecification(root, abs, mode string, r *resolver, v any, pre
 	snapshot.Manifest.Sources = append(snapshot.Manifest.Sources, s.ID)
 	snapshot.Manifest.Modules = append(snapshot.Manifest.Modules, s.ModuleID)
 	manifest, _ := yaml.Marshal(snapshot.Manifest)
-	b, err = yaml.Marshal(s)
-	if err != nil {
-		return s, err
-	}
-	s.Revision = Digest(b)
-	err = Apply(root, []Change{{Path: "reqscope.yaml", ExpectedRevision: snapshot.Revision, Content: manifest}, {Path: "specs/" + s.ID + ".yaml", Content: b}}, false)
+	err = Apply(root, []Change{{Path: "reqscope.yaml", ExpectedRevision: snapshot.Revision, Content: manifest}, spec}, false)
 	return s, err
 }
+
+func specificationChange(s *Specification) (Change, error) {
+	b, err := yaml.Marshal(s)
+	if err != nil {
+		return Change{}, err
+	}
+	s.Revision = Digest(b)
+	return Change{Path: "specs/" + s.ID + ".yaml", Content: b}, nil
+}
+
+// UnsupportedKeywords are the contract features Reqscope shows but does not
+// check responses against.
+var UnsupportedKeywords = map[string]bool{"allOf": true, "anyOf": true, "oneOf": true, "not": true, "if": true, "then": true, "else": true,
+	"unevaluatedProperties": true, "patternProperties": true, "dependentSchemas": true, "contains": true, "prefixItems": true,
+	"callbacks": true, "webhooks": true, "links": true, "discriminator": true, "$dynamicRef": true}
+
 func inspectConstraints(v any, path string, diagnostics *[]string) {
 	switch v := v.(type) {
 	case map[string]any:
 		for _, k := range keys(v) {
-			switch k {
-			case "allOf", "anyOf", "oneOf", "not", "if", "then", "else", "unevaluatedProperties", "patternProperties", "dependentSchemas", "contains", "prefixItems", "callbacks", "webhooks", "links", "discriminator", "$dynamicRef":
+			if UnsupportedKeywords[k] {
 				*diagnostics = append(*diagnostics, fmt.Sprintf("Unsupported constraint or operation %s/%s", path, k))
 			}
 			inspectConstraints(v[k], path+"/"+k, diagnostics)

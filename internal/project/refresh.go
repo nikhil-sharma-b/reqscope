@@ -15,21 +15,32 @@ import (
 
 // RefreshPreview describes a three-way merge without writing project resources.
 type RefreshPreview struct {
-	SourceID       string         `json:"sourceId"`
-	Token          string         `json:"previewToken"`
-	CurrentDigest  string         `json:"currentDigest"`
-	IncomingDigest string         `json:"incomingDigest"`
-	Added          []Endpoint     `json:"added"`
-	Changed        []Endpoint     `json:"changed"`
-	Removed        []Endpoint     `json:"removed"`
-	Cases          []CaseResource `json:"affectedCases"`
-	Conflicts      []string       `json:"conflicts"`
-	Diagnostics    []string       `json:"diagnostics"`
+	SourceID        string         `json:"sourceId"`
+	Token           string         `json:"previewToken"`
+	CurrentDigest   string         `json:"currentDigest"`
+	IncomingDigest  string         `json:"incomingDigest"`
+	IncomingVersion string         `json:"-"`
+	Added           []Endpoint     `json:"added"`
+	Changed         []Endpoint     `json:"changed"`
+	Removed         []Endpoint     `json:"removed"`
+	Cases           []CaseResource `json:"affectedCases"`
+	Conflicts       []string       `json:"conflicts"`
+	Diagnostics     []string       `json:"diagnostics"`
 }
 
 // RefreshSpecification re-fetches the source on both preview and apply. The token
 // binds the incoming bytes and every resource used to compute the impact.
-func RefreshSpecification(root, sourceID, token string, preview bool, opts SourceImportOptions) (result RefreshPreview, err error) {
+func RefreshSpecification(root, sourceID, token string, preview bool, opts SourceImportOptions) (RefreshPreview, error) {
+	return refreshSpecification(root, sourceID, token, preview, opts, nil)
+}
+
+// RefreshSourceCandidate refreshes the existing source using a replacement
+// discovered at its URL. Apply must use the same candidate and preview token.
+func RefreshSourceCandidate(root, sourceID, token string, preview bool, opts SourceImportOptions, candidate SourceCandidate) (RefreshPreview, error) {
+	return refreshSpecification(root, sourceID, token, preview, opts, &candidate)
+}
+
+func refreshSpecification(root, sourceID, token string, preview bool, opts SourceImportOptions, replacement *SourceCandidate) (result RefreshPreview, err error) {
 	specs, err := Specifications(root)
 	if err != nil {
 		return result, err
@@ -50,7 +61,12 @@ func RefreshSpecification(root, sourceID, token string, preview bool, opts Sourc
 		if source.EmbeddedName != "" {
 			candidate.Spec = map[string]any{}
 		}
-		incoming, err = ImportSource(root, candidate, true, "", opts)
+		if replacement != nil {
+			candidate = *replacement
+		}
+		incoming, err = importSource(root, candidate, true, "", opts, preview && replacement == nil && opts.OnUnapprovedOrigin != nil)
+	} else if replacement != nil {
+		return result, Fail("invalid_input", "a replacement URL requires an imported URL source")
 	} else {
 		incoming, err = ImportSpecification(root, source.Location, true)
 	}
@@ -92,13 +108,17 @@ func RefreshSpecification(root, sourceID, token string, preview bool, opts Sourc
 			return e
 		}
 		result = RefreshPreview{SourceID: sourceID, CurrentDigest: source.Revision, IncomingDigest: incoming.Digest, Added: []Endpoint{}, Changed: []Endpoint{}, Removed: []Endpoint{}, Cases: []CaseResource{}, Conflicts: []string{}, Diagnostics: []string{}}
+		result.IncomingVersion, _ = object(incoming.Base["info"])["version"].(string)
 		state, e := json.Marshal(struct {
-			Snapshot Snapshot
-			Specs    []Specification
-			Cases    []CaseResource
-			Flows    []ScenarioResource
-			Incoming string
-		}{snapshot, current, items, flows, incoming.Digest})
+			Snapshot     Snapshot
+			Specs        []Specification
+			Cases        []CaseResource
+			Flows        []ScenarioResource
+			Incoming     string
+			Location     string
+			EmbeddedName string
+			DiscoveryURL string
+		}{snapshot, current, items, flows, incoming.Digest, incoming.Location, incoming.EmbeddedName, incoming.DiscoveryURL})
 		if e != nil {
 			return e
 		}
@@ -112,7 +132,9 @@ func RefreshSpecification(root, sourceID, token string, preview bool, opts Sourc
 			mergedDocuments = incoming.Documents
 		}
 
-		candidate, e := resolveRefreshDocuments(root, source, mergedDocuments)
+		identity := source
+		identity.Location, identity.EmbeddedName = incoming.Location, incoming.EmbeddedName
+		candidate, e := resolveRefreshDocuments(root, identity, mergedDocuments)
 		if e != nil {
 			return e
 		}
@@ -201,11 +223,18 @@ func RefreshSpecification(root, sourceID, token string, preview bool, opts Sourc
 		if token == "" || token != result.Token {
 			return Fail("revision_conflict", "refresh preview is missing or stale; preview again")
 		}
+		if opts.Context != nil && opts.Context.Err() != nil {
+			return opts.Context.Err()
+		}
 		candidate.Documents = incoming.Documents
 		candidate.Base = incoming.Base
 		candidate.Digest = incoming.Digest
 		candidate.LocalDocuments = documents
 		candidate.DeletedEndpoints = append(source.DeletedEndpoints, result.Removed...)
+		candidate.DiscoveryURL = source.DiscoveryURL
+		if incoming.DiscoveryURL != "" {
+			candidate.DiscoveryURL = incoming.DiscoveryURL
+		}
 		b, e := yaml.Marshal(candidate)
 		if e != nil {
 			return e

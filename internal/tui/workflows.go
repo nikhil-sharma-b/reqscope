@@ -1,14 +1,14 @@
 package tui
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/google/uuid"
 	"github.com/nikhil-sharma-b/reqscope/internal/project"
 	"go.yaml.in/yaml/v3"
 )
@@ -21,81 +21,53 @@ func (m *Model) caseAction(id action) (bool, tea.Cmd) {
 	}
 	c, ok := m.selectedCase()
 	if !ok {
-		m.say("No saved request selected")
+		m.say("Select a saved request first")
 		return true, nil
 	}
 	switch id {
 	case actRunCase:
-		m.openCase(c)
-		return true, m.send()
+		return true, m.runCase(c)
 	case actDuplicateCase:
-		copy, err := project.DuplicateCase(m.root, c.ID, c.Name+" copy", false)
-		if err != nil {
-			m.fail(err)
-			return true, nil
-		}
-		m.sync()
-		for i, item := range m.filteredCases() {
-			if item.ID == copy.ID {
-				m.lists[savedTab].cursor = i
-			}
-		}
-		m.ok("Duplicated as “" + copy.Name + "”")
+		m.duplicateCase(c)
 	case actDeleteCase:
-		m.modal = &confirmModal{title: "Delete “" + c.Name + "”?", yes: "delete", danger: true,
-			lines: []string{"The saved request is removed from the project.", quiet.Render("Scenarios that use it block the delete.")},
-			onYes: func(m *Model) tea.Cmd {
-				if _, err := project.DeleteCase(m.root, c.ID, c.Revision, false); err != nil {
-					m.fail(err)
-					return nil
-				}
-				if d := m.drafts["case:"+c.ID]; d != nil {
-					delete(m.drafts, d.key)
-					if m.req == d {
-						m.req = nil
-					}
-				}
-				m.sync()
-				m.ok("Deleted “" + c.Name + "”")
-				return nil
-			}}
+		m.confirmDeleteCase(c)
 	case actEditCase:
 		return true, m.editCaseDetails(c)
 	}
 	return true, nil
 }
 
-// editCaseDetails edits everything about a saved request as YAML, including
-// checks and comparison rules that have no form of their own.
+// editCaseDetails opens the full saved request as YAML.
 func (m *Model) editCaseDetails(c project.CaseResource) tea.Cmd {
-	current := c.Case
-	d := m.drafts["case:"+c.ID]
-	if d != nil {
-		current.Request = d.request
-	}
+	d := m.caseDraft(c)
+	revision := d.caseRes.Revision
+	current := d.workingCase()
 	b := toYAML(current)
 	text := "# The id cannot change.\n" +
 		"# validation runs on every send, for example:\n" +
 		"#   validation:\n#     assertions:\n#       - {kind: status-equals, value: 200}\n#       - {kind: header-present, name: content-type}\n" +
 		"# comparisonIgnore lists jsonPointers and headers to skip when comparing runs.\n" + string(b)
 	return m.editText(text, "yaml", func(m *Model, text string) (tea.Cmd, error) {
+		if err := caseEditorCurrent(d, revision); err != nil {
+			return nil, err
+		}
 		var next project.Case
 		if err := project.Decode([]byte(text), &next); err != nil {
 			return nil, err
 		}
 		if next.ID != c.ID {
-			return nil, project.Fail("invalid_input", "the id cannot change")
+			return nil, project.Fail("invalid_input", "the id cannot change; put the original id back")
 		}
 		if err := project.ValidateCase(next); err != nil {
 			return nil, err
 		}
-		if d == nil {
-			d = newDraft("case:"+c.ID, c.Request)
-			m.loadCase(d, c)
-			m.drafts[d.key] = d
+		if cases, err := project.Cases(m.root); err != nil {
+			return nil, err
+		} else if nameTaken(cases, next.Name, next.Request, next.ID) {
+			return nil, project.Fail("invalid_input", "the name %s is already used for %s; names are unique per endpoint", next.Name, m.routeName(next.Request))
 		}
-		d.request = next.Request
-		return m.saveCase(d, next, false), nil
+		d.request, d.caseEdits = next.Request, &next
+		return m.saveCase(d, false, nil), nil
 	})
 }
 
@@ -112,215 +84,30 @@ type scenarioApproval struct {
 func (m *Model) scenarioAction(id action) (bool, tea.Cmd) {
 	switch id {
 	case actNewScenario:
-		if m.busy != nil {
-			m.say("Wait for the running request, or press esc to cancel it")
-			return true, nil
-		}
-		s := project.Scenario{ID: uuid.NewString(), Name: "New scenario", Steps: []project.ScenarioStep{}}
-		return true, m.writeScenario(s, "")
-	case actRunScenario, actDeleteScenario, actCheckScenario, actApproveLogins:
+		m.newScenario()
+		return true, nil
+	case actRunScenario, actDeleteScenario, actCheckScenario, actApproveLogins, actDuplicateScenario:
 	default:
 		return false, nil
 	}
 	s, ok := m.selectedScenario()
 	if !ok {
-		m.say("No scenario selected")
+		m.say("Select a scenario first")
 		return true, nil
 	}
 	switch id {
 	case actRunScenario:
-		return true, m.runScenario(s)
+		return true, m.runScenario(s, nil)
 	case actDeleteScenario:
-		m.modal = &confirmModal{title: "Delete “" + s.Name + "”?", yes: "delete", danger: true, lines: []string{"The scenario is removed. Its saved requests stay."},
-			onYes: func(m *Model) tea.Cmd {
-				if _, err := project.DeleteScenario(m.root, s.ID, s.Revision, false); err != nil {
-					m.fail(err)
-					return nil
-				}
-				m.sync()
-				m.ok("Deleted “" + s.Name + "”")
-				return nil
-			}}
+		m.confirmDeleteScenario(s)
+	case actDuplicateScenario:
+		m.duplicateScenario(s)
 	case actCheckScenario:
-		if _, err := project.CheckScenario(m.root, s.ID); err != nil {
-			m.fail(err)
-		} else {
-			m.ok("“" + s.Name + "” is valid. Access is checked when it runs.")
-		}
+		m.checkScenario(s.Scenario, false)
 	case actApproveLogins:
-		m.approveLogins(s)
+		m.approveLogins(s, nil)
 	}
 	return true, nil
-}
-
-func (m *Model) editScenario(s project.ScenarioResource) tea.Cmd {
-	current, err := project.GetScenario(m.root, s.ID)
-	if err != nil {
-		m.fail(err)
-		return nil
-	}
-	return m.writeScenario(current.Scenario, current.Revision)
-}
-
-// writeScenario edits a scenario as YAML. Steps name saved requests by ID;
-// the header lists them so they can be copied in.
-func (m *Model) writeScenario(s project.Scenario, revision string) tea.Cmd {
-	b := toYAML(s)
-	var header strings.Builder
-	header.WriteString("# A scenario runs saved requests in order. The id cannot change.\n")
-	header.WriteString("# Each step: id, caseId, and optionally overrides (variable values),\n")
-	header.WriteString("# extracts (name: /json/pointer) and bindings (variable: {stepId, extract}).\n")
-	header.WriteString("#\n# Saved requests:\n")
-	for _, c := range m.data.cases {
-		method, path := m.caseRoute(c.Request)
-		fmt.Fprintf(&header, "#   %s  %s %s %s\n", c.ID, c.Name, method, path)
-	}
-	if len(m.data.cases) == 0 {
-		header.WriteString("#   none yet; save a request first\n")
-	}
-	header.WriteString("#\n# Example step:\n#   - id: login\n#     caseId: <one of the IDs above>\n#     extracts: {token: /token}\n")
-	return m.editText(header.String()+string(b), "yaml", func(m *Model, text string) (tea.Cmd, error) {
-		var next project.Scenario
-		if err := project.Decode([]byte(text), &next); err != nil {
-			return nil, err
-		}
-		if next.ID != s.ID {
-			return nil, project.Fail("invalid_input", "the id cannot change")
-		}
-		saved, err := project.SaveScenario(m.root, next, revision, false)
-		if err != nil {
-			return nil, err
-		}
-		m.sync()
-		for i, item := range m.filteredScenarios() {
-			if item.ID == saved.ID {
-				m.lists[scenariosTab].cursor = i
-			}
-		}
-		m.ok("Saved “" + saved.Name + "”")
-		return nil, nil
-	})
-}
-
-func (m *Model) approveLogins(s project.ScenarioResource) {
-	if m.data.activeEnv == "" {
-		m.say("Choose an environment first (" + m.keyName(actEnvironment) + ")")
-		return
-	}
-	review, err := project.ReviewScenarioExtractions(m.root, m.data.activeEnv, s.ID)
-	if err != nil {
-		m.fail(err)
-		return
-	}
-	lines := []string{"The CLI may reuse these protected values from login responses,", "and only send them to these destinations:", ""}
-	for _, step := range review.Scenario.Steps {
-		if len(step.SecretExtracts) == 0 {
-			continue
-		}
-		lines = append(lines, bold.Render("Step "+step.ID))
-		for _, name := range sortedKeys(step.SecretExtracts) {
-			x := step.SecretExtracts[name]
-			lines = append(lines, "  "+name+quiet.Render(" from ")+x.Pointer)
-			for _, dest := range x.Destinations {
-				field := dest.Field
-				if field == "" {
-					field = "body"
-				}
-				lines = append(lines, quiet.Render("    → ")+dest.Kind+" in "+dest.In+" "+field+quiet.Render(" at ")+dest.Destination)
-			}
-		}
-	}
-	lines = append(lines, "", quiet.Render("Environment  ")+m.envName(review.Access.EnvironmentID)+quiet.Render("  "+review.Access.Classification))
-	m.modal = &confirmModal{title: "Approve protected logins?", lines: lines, yes: "approve", onYes: func(m *Model) tea.Cmd {
-		if err := project.ApproveScenarioExtractions(m.root, m.data.activeEnv, s.ID, review.Fingerprint); err != nil {
-			m.fail(err)
-			return nil
-		}
-		m.ok("Approved for “" + s.Name + "” in " + m.envName(m.data.activeEnv))
-		return nil
-	}}
-}
-
-// runScenario runs on its own goroutine. Before each production send it
-// pauses and hands the decision back to the person through a message.
-func (m *Model) runScenario(s project.ScenarioResource) tea.Cmd {
-	if m.busy != nil {
-		m.say("Wait for the running request, or press esc to cancel it")
-		return nil
-	}
-	if m.data.activeEnv == "" {
-		m.modal = m.envPicker()
-		if p, ok := m.modal.(*pickerModal); ok {
-			p.note = "Choose where the scenario sends requests, then press " + m.keyName(actRunScenario) + " again."
-		}
-		return nil
-	}
-	run, err := project.SnapshotScenario(m.root, s.ID)
-	if err != nil {
-		m.fail(err)
-		return nil
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	events := make(chan tea.Msg, 1)
-	approvals := make(chan scenarioApproval, 1)
-	m.scenarioEvents, m.scenarioApprovals = events, approvals
-	m.busy = &busy{label: "Running " + s.Name + "…", cancel: cancel}
-	root, env, creds := m.root, m.data.activeEnv, m.credentials
-	return func() tea.Msg {
-		go func() {
-			report, err := run.Run(ctx, root, env, project.ScenarioOptions{SendOptions: project.SendOptions{Interactive: true, Credentials: creds}, Confirm: func(ctx context.Context, p project.PreparedRequest) (string, error) {
-				select {
-				case events <- scenarioPromptMsg{p}:
-				case <-ctx.Done():
-					return "", project.Fail("cancelled", "scenario cancelled")
-				}
-				select {
-				case a := <-approvals:
-					return a.fingerprint, a.err
-				case <-ctx.Done():
-					return "", project.Fail("cancelled", "scenario cancelled")
-				}
-			}})
-			events <- scenarioFinishedMsg{report, err}
-		}()
-		return <-events
-	}
-}
-
-func (m *Model) awaitScenario() tea.Cmd {
-	events := m.scenarioEvents
-	return func() tea.Msg { return <-events }
-}
-
-func (m *Model) confirmScenarioSend(p project.PreparedRequest) tea.Cmd {
-	approvals := m.scenarioApprovals
-	m.scenarioPaused = true
-	m.modal = &confirmModal{title: "Send to production?", yes: "send", danger: true, private: true,
-		lines: []string{methodStyle(p.Method).Render(p.Method) + "  " + p.URL, "", quiet.Render("The scenario is paused before this step. Cancelling stops the remaining steps.")},
-		onYes: func(m *Model) tea.Cmd {
-			m.scenarioPaused = false
-			approvals <- scenarioApproval{fingerprint: p.Fingerprint}
-			return m.awaitScenario()
-		},
-		onNo: func(m *Model) tea.Cmd { return m.cancelBusy() }}
-	return nil
-}
-
-func (m *Model) finishScenario(msg scenarioFinishedMsg) {
-	if m.busy != nil && m.busy.cancel != nil {
-		m.busy.cancel()
-	}
-	m.busy = nil
-	m.scenarioEvents, m.scenarioApprovals, m.scenarioPaused = nil, nil, false
-	m.modal = m.reportViewer(m.scenarioName(msg.report.ScenarioID), msg.report)
-	switch {
-	case msg.err != nil:
-		m.fail(msg.err)
-	case msg.report.Successful:
-		m.ok("Scenario passed")
-	default:
-		m.fail(fmt.Errorf("scenario failed"))
-	}
 }
 
 func (m *Model) reportViewer(name string, r project.ScenarioReport) modal {
@@ -344,7 +131,7 @@ func (m *Model) reportViewer(name string, r project.ScenarioReport) modal {
 		for _, c := range step.Exchange.Checks {
 			mark, style := "✓", okStyle
 			if c.Outcome == "failed" {
-				mark, style = "✗", badStyle
+				mark, style = "✕", badStyle
 			}
 			lines = append(lines, "    "+style.Render(mark)+" "+c.Kind+" "+quiet.Render(c.Outcome+" "+c.Message))
 		}
@@ -362,30 +149,19 @@ func (m *Model) loadHistory() {
 	if m.root == "" {
 		return
 	}
-	page, err := project.History(m.root, "", 100, 0)
+	page, err := project.BrowseHistory(m.root)
 	if err != nil {
 		m.fail(err)
 		return
 	}
-	m.history, m.historyNext, m.historyMeta = page.Items, page.NextOffset, page
+	m.history = page.Items
+	m.marked = slices.DeleteFunc(m.marked, func(id string) bool {
+		return !slices.ContainsFunc(page.Items, func(r project.Run) bool { return r.ID == id })
+	})
 	if page.PinnedOverLimit {
 		m.say(fmt.Sprintf("Pinned runs use %s, more than the history limit. Unpin some to free space.", humanBytes(int(page.PinnedBytes))))
 	}
 	m.clampLists()
-}
-
-// loadMoreHistory fetches the next page when the cursor reaches the end.
-func (m *Model) loadMoreHistory() {
-	if m.historyNext == nil || m.lists[historyTab].query() != "" {
-		return
-	}
-	page, err := project.History(m.root, "", 100, *m.historyNext)
-	if err != nil {
-		m.fail(err)
-		return
-	}
-	m.history = append(m.history, page.Items...)
-	m.historyNext = page.NextOffset
 }
 
 func (m *Model) historyAction(id action) (bool, tea.Cmd) {
@@ -397,17 +173,18 @@ func (m *Model) historyAction(id action) (bool, tea.Cmd) {
 		m.editRetention()
 		return true, nil
 	case actPrune:
-		m.modal = &confirmModal{title: "Remove unpinned runs?", yes: "remove", danger: true,
+		m.modal = (&choiceModal{title: "Remove unpinned runs?",
 			lines: []string{"Unpinned runs beyond the history limits are deleted.", quiet.Render("Pinned runs stay.")},
-			onYes: func(m *Model) tea.Cmd {
-				if err := project.PruneHistory(m.root); err != nil {
-					m.fail(err)
+			options: []choiceOption{{label: "Keep runs"}, {label: "Remove unpinned runs", consequence: "can't be undone", destructive: true, danger: true,
+				run: func(m *Model) tea.Cmd {
+					if err := project.PruneHistory(m.root); err != nil {
+						m.fail(err)
+						return nil
+					}
+					m.loadHistory()
+					m.ok("History trimmed")
 					return nil
-				}
-				m.loadHistory()
-				m.ok("History trimmed")
-				return nil
-			}}
+				}}}}).open()
 		return true, nil
 	case actPin, actDeleteRun, actCompare, actAttachRun:
 	default:
@@ -415,43 +192,23 @@ func (m *Model) historyAction(id action) (bool, tea.Cmd) {
 	}
 	r, ok := m.selectedRun()
 	if !ok {
-		m.say("No run selected")
+		m.say("Select a run first")
 		return true, nil
 	}
 	switch id {
 	case actPin:
-		change := "pin"
-		if r.Pinned {
-			change = "unpin"
-		}
-		if err := project.ChangeRun(m.root, r.ID, change, ""); err != nil {
-			m.fail(err)
-			return true, nil
-		}
-		m.loadHistory()
-		m.ok(map[string]string{"pin": "Pinned; it stays until you unpin it", "unpin": "Unpinned"}[change])
+		m.pinRun(r)
 	case actDeleteRun:
-		m.modal = &confirmModal{title: "Delete this run?", yes: "delete", danger: true, lines: []string{quiet.Render(runTime(r.StartedAt) + "  " + r.Response.Method + " " + r.Response.Destination)},
-			onYes: func(m *Model) tea.Cmd {
-				if err := project.ChangeRun(m.root, r.ID, "delete", ""); err != nil {
-					m.fail(err)
-					return nil
-				}
-				m.loadHistory()
-				m.ok("Run deleted")
-				return nil
-			}}
+		m.deleteRun(r)
 	case actCompare:
-		switch m.compareFrom {
-		case "":
-			m.compareFrom = r.ID
-			m.say("Now move to another run and press " + m.keyName(actCompare) + " again")
-		case r.ID:
-			m.say("Pick a different run to compare with")
-		default:
-			from := m.compareFrom
-			m.compareFrom = ""
-			m.showComparison(from, r.ID)
+		if i := slices.Index(m.marked, r.ID); i >= 0 {
+			m.marked = slices.Delete(m.marked, i, i+1)
+		} else if len(m.marked) == 2 {
+			m.say("Unmark a run before marking another")
+		} else if r.ScenarioID != "" {
+			m.say("Open the scenario report to see its runs")
+		} else {
+			m.marked = append(m.marked, r.ID)
 		}
 	case actAttachRun:
 		if m.req == nil || m.req.caseRes == nil {
@@ -470,7 +227,7 @@ func (m *Model) historyAction(id action) (bool, tea.Cmd) {
 
 func (m *Model) compareByID() {
 	start := ""
-	if r, ok := m.selectedRun(); ok && m.tab == historyTab {
+	if r, ok := m.selectedRun(); ok && m.place == historyPlace {
 		start = r.ID + " "
 	}
 	m.modal = &promptModal{title: "Compare runs", label: "compare", input: newInput(start, "first-run-id second-run-id"), note: []string{"Two run IDs separated by a space."},
@@ -479,7 +236,7 @@ func (m *Model) compareByID() {
 			if len(ids) != 2 {
 				return nil, project.Fail("invalid_input", "enter two run IDs separated by a space")
 			}
-			result, err := project.CompareRuns(m.root, ids[0], ids[1], nil)
+			result, err := project.CompareHistoryRuns(m.root, ids[0], ids[1])
 			if err != nil {
 				return nil, err
 			}
@@ -489,7 +246,7 @@ func (m *Model) compareByID() {
 }
 
 func (m *Model) showComparison(before, after string) {
-	result, err := project.CompareRuns(m.root, before, after, nil)
+	result, err := project.CompareHistoryRuns(m.root, before, after)
 	if err != nil {
 		m.fail(err)
 		return
@@ -516,24 +273,65 @@ func valueText(v any) string {
 }
 
 func (m *Model) comparisonViewer(c project.Comparison) modal {
+	runLine := func(label string, run project.RunIdentity) string {
+		status := "no response"
+		if run.Status != 0 {
+			status = strconv.Itoa(run.Status)
+		}
+		return accentBold.Render(label) + quiet.Render("  "+ago(run.StartedAt, time.Now())+" · "+m.envName(run.Environment)+" · "+status+" · "+shortID(run.ID))
+	}
 	lines := []string{
-		quiet.Render("Before  ") + shortID(c.Before.ID) + quiet.Render("  "+m.envName(c.Before.Environment)),
-		quiet.Render("After   ") + shortID(c.After.ID) + quiet.Render("  "+m.envName(c.After.Environment)),
+		runLine("◆ A · Before", c.Before),
+		runLine("◆ B · After", c.After),
 		"",
 	}
-	switch len(c.Differences) {
-	case 0:
-		lines = append(lines, okStyle.Render("No differences"))
-	default:
-		lines = append(lines, bold.Render(fmt.Sprintf("%d difference%s", len(c.Differences), plural(len(c.Differences), "", "s"))))
-	}
+	responseDiffs := 0
+	statusChanged, headersChanged := false, false
 	for _, d := range c.Differences {
-		lines = append(lines, "  "+accent.Render(d.Area)+" "+d.Path+quiet.Render("  "+d.Kind))
-		lines = append(lines, quiet.Render("    ")+badStyle.Render("− "+clip(valueText(d.Before), 80)))
-		lines = append(lines, quiet.Render("    ")+okStyle.Render("+ "+clip(valueText(d.After), 80)))
+		if d.Area != "context" {
+			responseDiffs++
+		}
+		statusChanged = statusChanged || d.Area == "status"
+		headersChanged = headersChanged || d.Area == "header"
 	}
-	if len(c.Ignore.JSONPointers)+len(c.Ignore.Headers) > 0 {
-		lines = append(lines, "", quiet.Render("Ignored  "+strings.Join(append(append([]string(nil), c.Ignore.JSONPointers...), c.Ignore.Headers...), ", ")))
+	switch {
+	case responseDiffs == 0 && len(c.Limitations) == 0:
+		lines = append(lines, okStyle.Render("✓ Responses match"), "Status, headers and body are the same.")
+	case responseDiffs == 0:
+		lines = append(lines, quiet.Render("No differences in the evidence available to compare."))
+	default:
+		summary := fmt.Sprintf("%d difference%s", responseDiffs, plural(responseDiffs, "", "s"))
+		if !statusChanged && !headersChanged && c.Before.Status != 0 && c.After.Status != 0 {
+			summary += " · status and headers match"
+		}
+		lines = append(lines, bold.Render(summary))
+	}
+	if ignored := ignoredFields(c.Ignore); len(ignored) > 0 {
+		lines = append(lines, quiet.Render("Ignored: "+strings.Join(ignored, ", ")+" · from the comparison rules"))
+	}
+	var changes []int
+	for _, group := range []struct{ title, areas string }{
+		{"Body", "json text body-metadata"},
+		{"Status", "status"},
+		{"Headers", "header"},
+		{"Run context", "context"},
+	} {
+		hasHeading := false
+		areas := strings.Fields(group.areas)
+		for _, d := range c.Differences {
+			if !slices.Contains(areas, d.Area) {
+				continue
+			}
+			if !hasHeading {
+				lines = append(lines, "", section(group.title))
+				hasHeading = true
+			}
+			if d.Area != "context" {
+				changes = append(changes, len(lines))
+			}
+			lines = append(lines, "  "+accent.Render(d.Path)+quiet.Render(" "+d.Kind),
+				badStyle.Render("    − "+valueText(d.Before)), okStyle.Render("    + "+valueText(d.After)))
+		}
 	}
 	if len(c.Limitations) > 0 {
 		lines = append(lines, "", bold.Render("Not compared"))
@@ -542,7 +340,22 @@ func (m *Model) comparisonViewer(c project.Comparison) modal {
 		}
 	}
 	b, _ := json.MarshalIndent(c, "", "  ")
-	return &viewerModal{title: "Comparison", lines: lines, copyText: m.credentials.Sanitize(string(b))}
+	title := "Compare runs"
+	if c.Before.Method == c.After.Method && c.Before.Route == c.After.Route {
+		method, route := runRoute(project.Run{Request: project.Exchange{Method: c.Before.Method, Destination: c.Before.Route}})
+		title = "Compare " + method + " " + route
+	}
+	v := &viewerModal{title: title, lines: lines, copyText: m.credentials.Sanitize(string(b))}
+	if len(changes) > 0 {
+		next := 0
+		v.extra = []extraKey{{key: "n", label: "next difference", run: func(m *Model) tea.Cmd {
+			v.jumpLine = changes[next] + 1
+			next = (next + 1) % len(changes)
+			m.modal = v
+			return nil
+		}}}
+	}
+	return v
 }
 
 func (m *Model) editRetention() {
@@ -590,52 +403,91 @@ func (m *Model) viewRun(r project.Run) {
 	ex := full.Response
 	var lines []string
 	if ex.Status != 0 {
-		lines = append(lines, statusBadge(ex.Status, statusText(ex.Status))+quiet.Render(fmt.Sprintf("  %d ms  %s", ex.DurationMS, humanBytes(ex.RetainedBytes))))
+		lines = append(lines, statusBadge(ex.Status, statusText(ex.Status))+quiet.Render(fmt.Sprintf("  ·  %d ms  ·  %s  ·  %s",
+			ex.DurationMS, m.envName(full.Environment), ago(full.StartedAt, time.Now()))))
+	} else {
+		lines = append(lines, quiet.Render(m.runMetadata(full)))
 	}
-	lines = append(lines, outcomeStyle(full.Outcome).Render(full.Outcome)+quiet.Render("  "+full.StartedAt.Local().Format("Jan 02 15:04:05")+"  "+m.envName(full.Environment)+"  run "+shortID(full.ID)))
 	if full.Error != "" {
 		lines = append(lines, badStyle.Render(sentence(full.Error)))
 	}
-	lines = append(lines, "", bold.Render("Request"), methodStyle(full.Request.Method).Render(full.Request.Method)+"  "+full.Request.Destination)
-	for _, name := range sortedKeys(full.Request.Headers) {
-		for _, v := range full.Request.Headers[name] {
-			lines = append(lines, quiet.Render(name+": ")+v)
-		}
+	lines = append(lines, "", section("Request"), methodStyle(full.Request.Method).Render(full.Request.Method)+" "+full.Request.Destination)
+	for _, field := range full.RequestQuery() {
+		lines = append(lines, quiet.Render("?"+field.Name+" = ")+strings.ReplaceAll(field.Value, "[REDACTED]", "••••••••"))
 	}
-	if full.Request.Body != "" {
-		for _, line := range bodyLines(full.Request) {
-			lines = append(lines, jsonLine(line))
+	lines = append(lines, retainedExchangeLines(full.Request)...)
+	lines = append(lines, "", section("Contract"))
+	if c := ex.Contract; c != nil {
+		switch {
+		case c.Failed() > 0:
+			n := c.Mismatches()
+			lines = append(lines, badStyle.Render(fmt.Sprintf("✕ %d difference%s from the contract", n, plural(n, "", "s"))))
+		case len(c.NotValidated) > 0:
+			lines = append(lines, warnStyle.Render("Some contract rules were not validated"))
+		default:
+			lines = append(lines, okStyle.Render("✓ Matches the contract"))
 		}
+		for _, check := range c.Checks {
+			mark, style := "•", quiet
+			switch check.Outcome {
+			case "passed":
+				mark, style = "✓", okStyle
+			case "failed":
+				mark, style = "✕", badStyle
+			}
+			lines = append(lines, style.Render(mark+" "+check.Name+" "+check.Outcome))
+			for _, mismatch := range check.Mismatches {
+				lines = append(lines, "  "+mismatch.Field+": "+mismatch.Actual+" · expected "+mismatch.Expected)
+			}
+		}
+		for _, gap := range c.NotValidated {
+			lines = append(lines, quiet.Render("  "+gap.Rule+" · "+gap.Reason))
+		}
+	} else {
+		lines = append(lines, quiet.Render("No contract result was recorded for this run."))
 	}
-	lines = append(lines, "", bold.Render("Response"))
 	for _, c := range ex.Checks {
 		mark := okStyle.Render("✓")
 		if c.Outcome == "failed" {
-			mark = badStyle.Render("✗")
+			mark = badStyle.Render("✕")
 		}
 		lines = append(lines, mark+" "+c.Kind+" "+quiet.Render(c.Outcome+" "+c.Message))
 	}
-	for _, name := range sortedKeys(ex.Headers) {
-		for _, v := range ex.Headers[name] {
-			lines = append(lines, accent.Render(name)+quiet.Render(": ")+v)
-		}
-	}
-	lines = append(lines, "")
-	switch {
-	case ex.BodyWithheld:
-		lines = append(lines, warnStyle.Render("Body withheld: it held authentication data that could not be safely redacted."))
-	case ex.Binary:
-		lines = append(lines, quiet.Render("Binary body"))
-	default:
-		for _, line := range bodyLines(ex) {
-			lines = append(lines, jsonLine(line))
-		}
-	}
+	lines = append(lines, "", section("Response"))
+	lines = append(lines, retainedExchangeLines(ex)...)
 	copyText := ""
 	if !ex.Binary && !ex.BodyWithheld {
 		copyText = ex.Body
 	}
-	m.modal = &viewerModal{title: "Run " + shortID(full.ID), lines: lines, copyText: copyText}
+	v := &viewerModal{title: m.runTitle(full), lines: lines, copyText: copyText}
+	v.extra = []extraKey{
+		{key: "enter", label: "reopen as request", run: func(m *Model) tea.Cmd { m.reopenRun(full); return nil }},
+		{key: m.keyName(actPalette), label: "actions", run: func(m *Model) tea.Cmd { m.modal = m.runActions(full, v); return nil }},
+	}
+	m.modal = v
+}
+
+func retainedExchangeLines(ex project.Exchange) []string {
+	var lines []string
+	for _, name := range sortedKeys(ex.Headers) {
+		for _, v := range ex.Headers[name] {
+			lines = append(lines, quiet.Render(name+": ")+strings.ReplaceAll(v, "[REDACTED]", "••••••••"))
+		}
+	}
+	switch {
+	case ex.Binary:
+		lines = append(lines, quiet.Render("Binary body"))
+	case ex.BodyWithheld && ex.RetainedBytes > 0:
+		lines = append(lines, warnStyle.Render("Body withheld"))
+	case ex.Body != "":
+		for _, line := range bodyLines(ex) {
+			lines = append(lines, jsonLine(strings.ReplaceAll(line, "[REDACTED]", "••••••••")))
+		}
+	}
+	if ex.Truncated {
+		lines = append(lines, warnStyle.Render("Body truncated"))
+	}
+	return lines
 }
 
 func (m *Model) renameProject() {

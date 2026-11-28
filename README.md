@@ -53,10 +53,10 @@ Inspection includes inherited path parameters, operation inputs/responses, descr
 
 ## Swagger UI and raw URL imports
 
-Press `i` on the Endpoints tab, paste a Swagger UI or raw JSON/YAML URL, and press
-Enter. Review the source origin, then press Enter to approve fetching. If discovery
-finds several specifications, use j/k and Enter to choose one. Review the
-contract preview and press Enter to apply it. Esc cancels without importing.
+Press `i` on Endpoints, paste a Swagger UI or raw JSON/YAML URL, and press
+Enter. A new origin asks first: choose **Approve … and import** (Cancel is
+selected). If discovery finds several specifications, choose one. Review the
+contract preview and choose to import it. Esc cancels without importing.
 Approval stays in the local user data directory for this project and origin.
 It is not copied with project files.
 
@@ -141,80 +141,99 @@ Execution precedence follows the specification: unsuccessful scenarios use 6 wit
 
 ## TUI
 
-The TUI has two screens. **Browse** lists what the project holds in five tabs,
-with a preview of the selection on wide terminals. **Request** edits one request
-beside the response it produced. Every action is a single key, and the bottom
-line always shows the keys that work on the current screen.
+The TUI is one shell. Once a project is open, the header names it and its
+three places, `1` Endpoints, `2` History and `3` Scenarios, and says where a
+request will go: the environment chip and its resolved base URL. A production
+environment fills the chip with `▲ PRODUCTION` and turns the URL and the rule
+under the header red; anything that blocks sending follows the URL. The last
+row is the hint bar: at most four keys for what has focus, the primary action
+first, `?` last when there is room, and one message on the right. ok, info and
+warn messages clear after 4 seconds or on the next key; errors stay until the
+next key; a running job stays until it finishes or `Esc` cancels it.
 
-`Space` opens the key menu, LazyVim style: a popup lists what the next key
-does, grouped by topic (`space r` request, `space e` environments, `space g` go
-to, and so on). It reaches every command, including those with no single key.
-`Backspace` steps back a level and `Esc` closes it.
-
-Both screens are a left pane and a right pane: the list and its details on
-Browse, the request and its response on Request. The keys for them are the
-same on both:
-
-- `h`/`l` (or `←`/`→`) move between the panes; the focused frame is drawn in
-  the accent colour, and the other pane's frame shows the key that reaches it.
-- `j`/`k`, `Ctrl+d`/`Ctrl+u` and `g`/`G` move in, or scroll, the focused pane.
-- `z` shows the focused pane full screen; `h`/`l` still switch while zoomed.
-- `Esc` steps back one level at a time: out of the zoom, then from the right
-  pane to the left one, then off the screen.
-
-On narrow terminals one pane shows at a time, and its frame names the other.
+Each place is at most two panes with one focus: the list and its preview, or
+the request and its response. The focused pane has the accent border and its
+title names the other (`tab › Preview`); `Tab` switches. The selected row has
+`›` in its first column and the selection fill. History is a single column
+without a border. Below 120 columns one pane shows at a time and the header
+compacts, never dropping the environment. Below 80 × 24 a too-small screen
+stands in until the window grows again; nothing is lost, sent or cancelled by
+a resize.
 
 | Key | Anywhere |
 | --- | --- |
-| `1`–`5` or `Tab`/`Shift+Tab` | Endpoints, Saved, Scenarios, History, Environments, from either screen |
-| `h`/`l`, `z` | Move between the left and right pane, zoom the focused one |
-| `j`/`k` or arrows, `g`/`G`, `Ctrl+d`/`Ctrl+u` | Move, jump to top/bottom, page |
-| `Enter` | Open the selection |
-| `/` | Filter the list as you type; `Esc` clears it |
-| `e` | Switch the environment requests go to |
-| `?` | Keys for the current screen |
-| `:` or `Ctrl+p` | Search every command, including ones without a key |
-| `Esc` | Go back, close or cancel |
-| `q` | Quit; asks first if saved requests have unsaved edits |
+| `j`/`k` or `↑`/`↓` | Move, or scroll the focused pane |
+| `Enter` | Do the highlighted thing: open, choose, edit a field |
+| `Esc` | Back out of the innermost thing: a send in flight, a field being edited, a find, an overlay, the second pane. It never quits |
+| `Tab` | Switch between the two panes |
+| `/` | Find in the focused list or response |
+| `1`–`3` | Endpoints, History, Scenarios |
+| `e` | Choose the environment requests go to, or **Manage environments…** |
+| `s` | Send the request, or run the selected saved request or scenario |
+| `?` | Keys for the current screen, then the global ones |
+| `:` or `Ctrl+p` | The selection's actions, or a search of every command, including ones without a key |
+| `q` | Quit; with unsaved edits it lists what would be lost, with Keep working selected |
 | `Ctrl+c` | Cancel what is running, or quit |
 
-| Tab | Keys |
+| Place | Keys |
 | --- | --- |
-| Endpoints | `Enter` open a request, `v` full contract, `i` import, `n` blank request, `m` one method at a time, `t` group by tag, `s` schemas, `R` refresh the API |
-| Saved | `Enter` open, `r` run, `E` edit name, checks and comparison rules, `c` duplicate, `d` delete |
-| Scenarios | `Enter` edit, `r` run, `n` new, `v` check, `a` approve protected logins, `d` delete |
-| History | `Enter` view the run, `p` pin or unpin, `c` compare (press on one run, then another), `d` delete |
-| Environments | `Enter` edit, `u` use, `n` new, `c` credentials, `a` allow CLI access, `d` delete |
+| Endpoints | `Enter` open a request, `/` find (type a verb such as `delete` to find by method), `i` import, `n` blank request, `R` refresh the API, `u`/`p` copy the URL or path. Saved requests are listed under their endpoint: `Enter` opens one, `s` runs it as saved, `E` edits its name, checks and comparison rules, and `:` has Duplicate and Delete… |
+| History | `Enter` open the run, `space` mark it (with two marked, `Enter` compares them), `p` pin or unpin, `/` find by endpoint, status or environment, `:` Reopen as request, Pin or Unpin, and Delete… |
+| Scenarios | `Enter` edit the steps, `s` run, `n` new, `:` Check, Duplicate and Delete…; approving protected logins is in the command search. In the editor, `alt ↑↓` reorders steps |
+
+Environments are not a place. `e` opens the picker from any screen; choosing
+one switches at once, and **Manage environments…** opens the full screen. Its
+rows do everything: open an environment to edit its variables (`:` on a
+variable renames or deletes it), add a variable, manage its credentials, set
+its base URLs and production classification, or delete it; **New environment…**
+and **Origins and CLI access…** sit under the list.
 
 On the request screen the form lists the URL, path parameters, query
-parameters, headers, body and variables. Parameters the contract defines but
-the request does not use yet appear dimmed with their example; `Enter` on one
-starts from the example. Under the URL, the address the request will reach is
-shown in full, with query values left out and unfilled parameters highlighted.
+parameters, headers, body and variables as 16-cell labels and their values.
+Parameters the contract defines but the request does not use yet appear under
+**Optional, not sent** with their example; `Enter` on one starts from the
+example. Under the URL, the address the request will reach is shown in full,
+with query values left out and unfilled parameters highlighted.
 
 | Key | Request screen |
 | --- | --- |
 | `s` | Send |
 | `Enter` | Edit the selected field; `Enter` keeps the edit, `Esc` drops it |
-| `a` / `d` | Add a row to the section (`name=value`, or `Name: value` for headers) / remove the selected row |
+| `a` / `d` | Add a row to the section (`name=value`, or `Name: value` for headers) / remove the selected row from the draft |
 | `b` | Edit the body in `$VISUAL`/`$EDITOR`; an empty body starts from the contract example |
 | `t` / `f` / `m` | Change the body type / attach a file / change the method of a blank request |
 | `E` | Edit the whole request as JSON for timeouts, redirects and limits |
-| `Ctrl+s` | Save as a saved request, or save changes to one |
-| `/`, `y`, `H` | In the response: find, copy the body, show headers |
+| `Ctrl+s` | Save as a saved request, or save changes to one; `:` also has Save request… |
+| `/`, `y`, `Enter` or `H` | In the response: find, copy the body, show headers |
 | `u`, `p` | In the request or endpoint list: copy the resolved URL, copy its path. Empty path inputs stay as `{name}`. The URL needs an active environment; without one, `p` on an endpoint copies the path as listed |
+
+The response pane shows the status badge, time and size, the body, then the
+Contract section: `✓` when every check passes, or `✕` with each mismatch's
+field, expected and actual value. A body that fits has the contract right
+under it; a longer one scrolls above it.
 
 Drafts are kept per endpoint and per saved request for the session, so moving
 between them never loses typing. Saved requests with unsaved edits are marked
-`edited`. If a saved request changes on disk, clean drafts reload; edited ones
-keep their edits, and saving asks whether to keep yours or take the version on
-disk. Saving a request that scenarios use names them first. Every production
-send, including scenario steps and redirects, asks for `y` first. Deletes take
-`y`; `Enter` never confirms one.
+`●` and `unsaved`. If a saved request changes on disk, clean drafts reload;
+edited ones keep their edits, and saving offers Keep editing (selected), Keep
+mine or Take the version on disk. Saving a request that scenarios use names
+them first.
+
+Anything that would lose work or grant access is a Choice list with the safe
+option selected: deleting, discarding edits, approving an origin or a
+protected login, and applying a refresh that removes operations. No single key
+does any of these. A send that cannot go on stops at a blocking Notice above
+the panes that says why and what to do: an origin that is not approved, a
+missing variable or credential. A production read asks for `y` (never `s`
+again); a production write (POST, PUT, PATCH, DELETE) asks you to type the
+environment's name, and `Enter` sends only when it matches exactly. `Esc`
+always backs out with nothing sent. Scenario steps that send to production
+ask the same way.
 
 Scenarios, saved request details and contract changes open in your editor as
-commented YAML. If what you save does not validate, the error is shown and `e`
-reopens the editor with your text. Environments, credentials and history
+commented YAML. If what you save does not validate, the error is shown with
+**Edit again** selected, which reopens the editor with your text; **Discard
+your text** drops it, and esc keeps the choice open. Environments, credentials and history
 limits use forms inside the app.
 
 The interface is built for large APIs: drawing and moving never read files or
@@ -223,11 +242,38 @@ rows are drawn, and the once-a-second check for outside changes compares file
 metadata and re-reads only what changed, off the interface thread. With 400
 endpoints a keypress takes about half a millisecond.
 
-Colours follow HTTP: methods use the hues Swagger UI made familiar, response
-codes reuse them by class, and everything else stays quiet. Violet marks focus
-and keys. The response status and a production environment are the only
-filled badges. Colours have light and dark variants chosen from the terminal's
-background.
+### Colours, themes and NO_COLOR
+
+Colours come from the terminal's own 16-colour palette, so a light or dark
+terminal theme carries through; truecolour is never assumed. Methods use the
+state colours: GET green, POST blue, PUT and PATCH yellow, DELETE red. Response
+codes reuse them by class, accent marks focus and keys, and everything else
+stays quiet. The selection, the response status and the environment chip are
+the only fills, drawn in reverse video.
+
+A personal theme file overrides the palette. Put it in the OS config
+directory's `reqscope/theme.yaml`, or name one in
+`reqscope/themes/NAME.yaml` with `REQSCOPE_THEME=NAME` (a path also works):
+
+```yaml
+theme: cockpit
+base: terminal
+tokens:
+  accent: "#C9F24D"
+  danger: 9 bold
+  selection: reverse
+```
+
+Tokens are `bg`, `text`, `muted`, `faint`, `line`, `accent`, `onAccent`,
+`ok`, `warn`, `danger`, `info` and `selection`; unset tokens keep their slot.
+A hex colour uses a 256-colour index only when the terminal reports 256
+colours. A file that cannot be read falls back to the terminal palette with a
+warning naming the file. With `NO_COLOR` set or `TERM=dumb` every colour is
+dropped while bold, dim and reverse stay, and every state still reads from a
+glyph and a word (`✓ 200`, `✕ 500`, `▲ PRODUCTION`, `+ − ~`). A non-UTF-8
+locale or `REQSCOPE_ASCII=1` switches to ASCII glyphs.
+
+### Keys file
 
 Key configuration is read from the OS config directory's `reqscope/keys.yaml`, or `--keys FILE` on `tui`. On Linux the usual path is `$XDG_CONFIG_HOME/reqscope/keys.yaml` or `~/.config/reqscope/keys.yaml`; on macOS it is `~/Library/Application Support/reqscope/keys.yaml`.
 
@@ -238,13 +284,15 @@ bindings:
   environment: []
 ```
 
-Names are the actions listed by `?`, such as `send`, `save`, `filter`,
-`run-case` and `allow-cli`. Each binding is one key. An empty list unbinds an
-action; it stays in the command search. A key may mean different things on
-screens that never appear together, but never two things on one screen. Unknown
-actions, key sequences, conflicts and the reserved `esc` and `ctrl+c` are
-rejected at startup. `leader: ","` changes the key that opens the key menu; it
-must be one key that nothing else uses.
+Names are action IDs such as `send`, `save`, `filter`, `find`, `pin` and
+`compare`. Each binding is one key. An empty list unbinds an action; it stays
+in the command search. A key may mean different things on screens that never
+appear together, but never two things on one screen. Deletes have no key and
+stay in the `:` menus. Unknown actions, key sequences, conflicts and the
+reserved `esc` and `ctrl+c` are rejected at startup. Files from older
+versions still load: a `leader` entry, and bindings for actions that are gone
+(the pane and zoom keys, and the keys of the old Saved and Environments tabs),
+are ignored with a message.
 
 ## Development
 
@@ -264,7 +312,7 @@ bin/reqscope endpoint search --project ./my-api --tag pets --group-by tag --offs
 
 Search returns `items`, `total`, `empty` and `nextOffset`. Pass a non-null `nextOffset` as the next `--offset`, keeping the query and filters unchanged. The default page size is 100, with a maximum of 1000. Pagination describes the current workspace; imports between pages may change results. Grouping includes an operation in each distinct tag group while retaining its endpoint ID.
 
-In the TUI, `/` on the Endpoints tab filters with the same search as you type, and Esc clears it. `m` cycles the method filter and `t` toggles tag grouping. Enter opens the selected endpoint as a request; `v` shows its full contract with source and diagnostics. Narrow terminals hide the preview.
+In the TUI, `/` on Endpoints finds with the same search as you type, and Esc clears it. Typing a method such as `get` or `delete` finds by method; a spec with tags is grouped by tag. Enter opens the selected endpoint as a request; **View contract** in the `:` menu shows its full contract with source and diagnostics. Narrow terminals show the preview on its own pane.
 
 Environment settings and CLI access
 -----------------------------------
@@ -274,12 +322,15 @@ Environment IDs stay fixed when names change. Use `environment create` or
 ordinary variables. Base URLs support `{{variable}}` references from the
 selected environment. Undefined or cyclic references fail before authorization.
 
-In the TUI, the Environments tab lists environments. Enter edits the selected
-one in a form with a base URL row for every imported API; `n` creates one and
-`Ctrl+s` saves. `u` (or `e` from anywhere) selects the active environment. `a`
-shows the resolved base URLs, exact origins and protected bindings; press `y`
-to authorize CLI access. Changing these settings invalidates approval. Lowering
-production classification requires a separate TUI confirmation.
+In the TUI, `e` chooses the active environment from anywhere, and **Manage
+environments…** lists them. Open one and choose **Base URL and
+classification…** for a form with a base URL row for every imported API;
+`Ctrl+s` saves. **New environment…** creates one. **Origins and CLI access…**
+lists each environment's CLI grant: choosing one shows the resolved base URLs,
+exact origins and protected bindings, with Cancel selected above **Allow CLI
+access**.
+Changing these settings invalidates approval. Lowering production
+classification requires a separate TUI confirmation.
 
 `environment check-access --env staging --module api [--url URL]` checks the
 shared access policy without sending a request. Every future CLI network runner
@@ -367,29 +418,26 @@ headers, retained byte count and binary/truncation flags in `data`.
 Protected credentials
 ---------------------
 
-On the Environments tab, select an environment and press `c` for its
-credentials, then `n` to add one or Enter to replace the selected one. Tab
-moves between fields, arrows choose among options, and Enter on the last field
-saves. Value entry
-is masked, and stored values cannot be revealed. Basic credentials use
+Press `e` and choose **Manage environments…**. Open an environment and choose
+**Credentials (n)…**, then **Add credential…**, or a credential and **Replace
+the value…**. Tab moves between fields, arrows choose among options, and Enter
+on the last field saves. Value entry is masked, and stored values cannot be revealed. Basic credentials use
 `username:password`; bearer credentials contain the token alone. Bearer and
-basic credentials attach to Authorization. API keys may bind to an exact header,
-query field or the body. Bindings include the module, exact origin and exact
-URL path. A redirect to a different path requires a different binding and is
-rejected before sending credentials. Fields and paths do not use wildcards.
+basic credentials attach to Authorization. New API keys bind to one header or
+query parameter. New credentials are scoped to an API, exact origin and exact
+URL path. A redirect outside that scope is rejected before sending credentials.
 
-The credentials list shows names and whether each value is stored; `d` deletes
-one with confirmation. Adding, replacing or deleting a credential removes the
-environment's CLI approval. Use `a` on the environment to review and approve
-access again.
+The credentials list shows names and storage status; a credential's
+**Delete…** asks first, with Keep selected. Adding, replacing or deleting a credential removes the environment's CLI
+approval. Use **Origins and CLI access…** in **Manage environments…** to review,
+approve or revoke request origins, import origins and CLI grants.
 
 Credential values use Linux Secret Service over D-Bus or the macOS Keychain.
-If the OS store is unavailable or locked, the TUI shows only environment IDs,
-explains the failure, and offers an explicit session-only choice; `r` retries
-once the store is unlocked. There is no plaintext fallback and no automatic
-installation or service configuration. Session values disappear when the process
-exits and cannot be used by a separate CLI process. Missing values require TUI
-replacement; ordinary project variables do not become protected credentials.
+Choose **For this session only** to keep a value in memory. If a keychain save
+fails, choose session storage or return to the form and retry after unlocking
+the keychain. If existing credentials cannot be read, the recovery screen shows
+only environment IDs; `r` retries the read. Session values disappear when the
+process exits and cannot be used by a separate CLI process.
 
 Request drafts contain opaque references, for example:
 
@@ -397,8 +445,9 @@ Request drafts contain opaque references, for example:
 {"module":"api","method":"GET","url":"/items","headers":[{"name":"Authorization","value":"{{secret:login}}"}]}
 ```
 
-A credential destination is an exact URL, or a URL whose path ends with `/*`
-to cover every path beneath that prefix: `https://api.example.com/v1/*`
+Existing credentials can retain a legacy body binding or a destination whose
+path ends in `/*` when the value is replaced. A destination such as
+`https://api.example.com/v1/*`
 allows `/v1/users` and `/v1/users/42`, but not `/v1`, `/v1evil` or paths
 with dot segments, empty segments or encoded separators. `*` is allowed only
 as the final segment.
@@ -444,10 +493,10 @@ or inspect process memory. Keep that account and the OS credential service
 protected. Automated tests use a controlled store at the OS boundary; macOS
 cross-builds do not substitute for live Keychain acceptance on a Mac.
 
-Saved request cases
--------------------
+Saved requests
+--------------
 
-A case stores a UUID, display name, request templates, ordinary `variables`, and
+A saved request (a `case` in the CLI) stores a UUID, display name, request templates, ordinary `variables`, and
 optional `validation` settings. Use an `endpointId` to retain the imported
 endpoint relationship, or supply an independent module/method/URL request.
 Credential inputs stay as opaque `{{secret:NAME}}` references. Saving never
@@ -482,13 +531,14 @@ Saved runs include `caseId`; explicit drafts and dirty TUI sends report
 `draft: true`. Optional validation settings are retained, but running a case
 with them currently fails before sending until validation execution is added.
 
-In the TUI, the Saved tab lists cases. Enter opens one, `r` runs it, `c`
-duplicates it and `d` requests deletion. `Ctrl+s` on the request screen saves
-the visible request, asking for a name the first time; `E` on the Saved tab
-edits the name, validation and comparison rules as YAML. Quitting with dirty
-inputs asks first. Saves check the original revision; a conflict keeps the
-draft and asks whether to keep it or take the version on disk. Unsaved sends
-use the visible draft and keep the saved case unchanged.
+In the TUI, saved requests are listed under their endpoint on Endpoints. Enter
+opens one and `s` runs it as saved; its `:` menu has Edit checks…,
+Comparison rules…, Duplicate and Delete…, and Delete asks first with Keep
+selected. `Ctrl+s` on the request screen saves the visible request, asking
+for a name the first time. Quitting with unsaved edits asks first. Saves check
+the original revision; a conflict keeps the draft and offers Keep editing,
+Keep mine or Take the version on disk. Unsaved sends use the visible draft and
+keep the saved request unchanged.
 
 ### Form bodies and local uploads
 
@@ -553,8 +603,8 @@ remains editable with a diagnostic, and sending revalidates all request inputs.
 File-backed bodies and structured forms use the existing request and upload
 editors instead.
 
-Saved cases can include response validation, authored with `case create` or
-`case update` JSON/YAML input, or `E` on the TUI's Saved tab:
+Saved requests can include response validation, authored with `case create` or
+`case update` JSON/YAML input, or **Edit checks…** in the TUI:
 
 ```json
 "validation": {
@@ -654,12 +704,14 @@ revisions and contract digests. Unsuccessful scenarios exit 6, including
 transport failures inside a scenario; access denial before any send exits 4,
 and cancellation exits 130. Ctrl+C cancels active transport and further steps.
 
-In the TUI, the Scenarios tab lists scenarios. `n` creates one and Enter edits
-the selected one as YAML in your editor, with the saved request IDs listed in
-a comment; `v` validates, `r` runs, `d` deletes, and Esc cancels a run.
-Production requires a confirmation showing method and sanitized URL before each
-step send. Esc at that prompt cancels the whole scenario. A shared-case save
-names the affected scenarios and asks for confirmation before writing.
+In the TUI, Scenarios lists scenarios with their step count and last result.
+`n` creates one and Enter edits its steps: add saved requests from a picker,
+reorder them with `alt ↑↓`, and pass values to later steps as `{{name}}`.
+`s` runs it and shows each step's state; Esc stops after the current step and
+says what was not sent. Check, Duplicate and Delete… are in its `:` menu.
+Each step that sends to production asks first, as a single request does; Esc
+at that prompt stops the run. Saving a saved request that scenarios use names
+them and asks first.
 
 Secure login chaining
 --------------------
@@ -683,8 +735,11 @@ prefix. API keys use `kind: "api-key"` and a header, query or body placement.
 All destinations for one token use the same kind. Body placement authorizes
 that exact destination's body and uses an empty `field`.
 
-In the TUI, select the scenario and press `a`. Review the JSON Pointer,
-permitted exact destination URLs and placements, and active environment. Press `y` to approve or Esc to cancel. CLI commands can
+In the TUI, type `approve` in the scenario's `:` menu to find **Review
+protected login values the CLI may use…**, or answer when a run reaches the
+login step. Review the JSON Pointer, permitted
+exact destination URLs and placements, and active environment, then choose
+Approve; Cancel is selected first. CLI commands can
 prepare candidate metadata and run approved scenarios, but cannot approve it.
 Changing a scenario, source case, contract or environment settings requires
 fresh TUI approval. CLI environment access still needs its separate approval.
@@ -729,16 +784,17 @@ Zero limits remove all applicable unpinned runs. Limits count serialized evidenc
 bytes; SQLite indexes and page overhead add disk space beyond that amount.
 
 List output omits bodies and response details; get limits each body preview to
-4096 bytes and bounds header and check previews. The TUI's History tab reopens
+4096 bytes and bounds header and check previews. The TUI's History reopens
 retained results with Enter and loads older runs as you scroll. `p` pins or
-unpins and `d` deletes; cleanup, retention limits and associating a run with the
-open saved request are in the command search (`:`).
+unpins; Delete… is in the run's `:` menu and asks first. Cleanup, retention
+limits and associating a run with the open saved request are in the command
+search.
 Request body evidence is capped at 1 MiB. Uploads and bodies that cannot be safely
 reopened retain metadata. Binary and incomplete unsafe bodies are withheld.
 
 ### Compare retained responses
 
-Compare two retained run IDs belonging to the same saved case, including runs
+Compare two retained run IDs belonging to the same saved request, including runs
 from different environments:
 
 ```sh
@@ -754,8 +810,8 @@ values compare without losing integer precision. Text changes show removed and
 added lines with one-based line paths. The common prefix and suffix are omitted;
 the changed middle is shown as a replacement hunk.
 
-Save `comparisonIgnore` on a case through `case create`, revision-checked
-`case update`, or the TUI saved-case JSON editor:
+Save `comparisonIgnore` on a saved request through `case create`,
+revision-checked `case update`, or **Comparison rules…** in the TUI:
 
 ```json
 {"jsonPointers":["/updatedAt","/items/0/requestId"],"headers":["Date","X-Request-Id"]}
@@ -768,10 +824,10 @@ is selected. The empty pointer ignores the whole JSON body. Header ignores are
 case-insensitive. Rules never change stored evidence and do not affect execution
 or assertions. `input-schema get comparison.ignore` describes the input shape.
 
-In the TUI's History tab, press `c` on one run, move to another and press `c`
-again to compare them. "Compare two runs by ID" in the command search accepts
-any two IDs. The report scrolls with j/k and closes with Esc. Saved case rules
-apply.
+In the TUI's History, press `space` on one run and on another to mark them
+(`◆`), then Enter to compare them. "Compare two runs by ID" in the command
+search accepts any two IDs. The report scrolls with j/k and closes with Esc.
+The saved request's comparison rules apply.
 
 Comparisons expose up to 100 differences with 1024-byte value and path previews;
 output clipping is explicitly reported. JSON traversal stops at depth 64. At most
@@ -808,14 +864,15 @@ values are rejected before persistence or export.
 `spec export SOURCE_ID` returns `rootDocument` and a `documents` map containing
 only authoritative OpenAPI document text. Write each document under its retained
 key when sharing a local source bundle. Remote document keys retain their source
-URLs. Cases and scenarios are separate project resources and are not serialized
+URLs. Saved requests and scenarios are separate project resources and are not serialized
 into ordinary OpenAPI. Credentials, approvals and history are excluded.
 
 In the TUI, "Add or change an endpoint or schema" in the command search opens a
 local contract edit as YAML in your editor. Set the edit intent, choose
-`create`, `update` or `delete`, and save to preview affected cases and
-scenarios; Enter applies. The selected endpoint or schema chooses the source,
-or the first source is used from other tabs. "Copy the contract documents"
+`create`, `update` or `delete`, and save to preview affected saved requests
+and scenarios, then choose **Apply the change** (keeping the contract is
+selected). The selected endpoint or schema chooses the source, or the first
+source is used from other places. "Copy the contract documents"
 copies the bundle to the terminal clipboard and opens an inspection view.
 
 ### Refresh and concurrent edits
@@ -846,10 +903,12 @@ request's module, method and URL, and clear `disconnected`. A returning backend
 operation does not reconnect a case automatically. Case updates require the
 current revision as usual. Contract and case changes share a recoverable transaction.
 
-In the TUI, `R` on the Endpoints tab previews the selected source, Enter applies
-and Esc cancels. Clean external case changes reload during polling. Dirty drafts
-remain available and are marked; saving shows both versions and offers `o` to
-keep yours or `t` to take the one on disk. "Discard edits and reload" in the
+In the TUI, `R` on Endpoints previews the selected source: what is added,
+removed and changed, and what happens to saved inputs. **Keep the current
+spec** is selected; **Apply refresh** names how many operations it removes.
+Clean external changes to saved requests reload during polling. Edited drafts
+remain available and are marked; saving shows both versions and offers Keep
+editing, Keep mine or Take the version on disk. "Discard edits and reload" in the
 command search drops the draft. Invalid external files show errors and retain
 the last valid view.
 
@@ -879,7 +938,8 @@ reqscope variables delete temporary --env staging --input revision.json --projec
 reqscope environment delete obsolete --input revision.json --project ./my-api --preview --output json
 ```
 
-`d` on the TUI's Environments tab confirms deletion of the selected environment. Deletion revokes its
+**Delete environment…** on an environment in the TUI's **Manage environments…**
+asks first, with Keep selected. Deletion revokes its
 CLI grant and extraction approvals, clears its local selection, and retains OS
 credentials and production protection. Recreating the UUID requires fresh access
 approval and cannot lower production classification through CLI authoring.
@@ -891,7 +951,7 @@ by `scenarioRunId` and `stepId`. Reports retain failures and skipped-step reason
 Pre-execution access/extraction denial returns exit 4 without starting a scenario
 history entry. A run that starts and then fails retains its report. `scenario run`
 and `history get` return at most 50 step summaries with `totalSteps` and `stepsTruncated`; inspect
-individual step run IDs for bounded exchange previews. The TUI's History tab
+individual step run IDs for bounded exchange previews. The TUI's History
 reopens the full aggregate. Pin a report and any step baselines you need to keep:
 step records and aggregates have independent retention, so pinning a report does
 not prevent its linked exchanges from being evicted. The report itself retains

@@ -1,0 +1,36 @@
+ petstore-api  1 Endpoints  2 History  3 Scenarios                  sends to  ● staging  https://staging.petstore.io/v2 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                        
+  History 6                                                                                                             
+                                                                                                                        
+  Pinned                                                                                                                
+    ✓ 201  POST    /pets                                                                 staging      yesterday 14:02   
+                                                                                                                        
+  Recent                                                                                                                
+ ›  ✓ 200  GET     /pets/{petId}                                                         staging      2 min ago         
+    ✕ 404  GET     /store/orders/{orderId}                                               staging      1 h ago           
+    ✓ 200  GET     /pets/findByStatus                                                    local        3 h ago           
+    ✕ 401  POST    /user/login                                                           production   yesterday 16:40   
+    ✓ 200  GET     /pets/{petId}                                                         staging      yesterday 09:12   
+                                                                                                                        
+  Enter opens a run. Space marks two runs to compare.                                                                   
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+ enter open run    space mark    / find    : actions                                                                    

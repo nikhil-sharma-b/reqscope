@@ -132,7 +132,8 @@ func TestHistoryRetainsFailedAdHocRunAndAssociation(t *testing.T) {
 
 func TestHistoryCleanupCannotDeleteProtectedCredentials(t *testing.T) {
 	const secret = "history-protected-credential"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(secret)) }))
+	// A response echoing the secret is never stored at all, so this one does not.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("plain response")) }))
 	defer server.Close()
 	root := requestWorkspace(t, server.URL)
 	store := &credentialStore{values: map[string]string{}}
@@ -231,5 +232,52 @@ func TestHistoryDefaultsEvictOldestAndKeepBinaryMetadata(t *testing.T) {
 	r, err := project.GetRun(root, last.RunID)
 	if err != nil || !r.Response.Binary || r.Response.RetainedBytes != 4 || r.Response.Body != "" {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func TestLatestCaseRunsKeepsEachSavedRequestsLastChecks(t *testing.T) {
+	status := 200
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		w.Write([]byte("body-that-is-not-kept"))
+	}))
+	defer server.Close()
+	t.Setenv("HOME", t.TempDir())
+	root := requestWorkspace(t, server.URL)
+	checked, err := project.SaveCase(root, project.Case{ID: uuid.NewString(), Name: "checked",
+		Validation: map[string]any{"assertions": []any{map[string]any{"kind": "status-equals", "value": 200}}},
+		Request:    project.RequestDraft{Module: "api", Method: "GET", URL: "/"}}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idle, err := project.SaveCase(root, project.Case{ID: uuid.NewString(), Name: "idle", Request: project.RequestDraft{Module: "api", Method: "GET", URL: "/"}}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs, err := project.LatestCaseRuns(root); err != nil || len(runs) != 0 {
+		t.Fatalf("%+v %v", runs, err)
+	}
+	if _, err := project.SendCase(context.Background(), root, "staging", checked.ID, nil, project.SendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	status = 500
+	last, _ := project.SendCase(context.Background(), root, "staging", checked.ID, nil, project.SendOptions{})
+	project.Send(context.Background(), root, "staging", project.RequestDraft{Module: "api", Method: "GET", URL: "/"}, project.SendOptions{})
+	runs, err := project.LatestCaseRuns(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, ok := runs[checked.ID]
+	if len(runs) != 1 || !ok || r.ID != last.RunID || r.Response.Status != 500 {
+		t.Fatalf("%+v", runs)
+	}
+	if _, ok := runs[idle.ID]; ok {
+		t.Fatal("a saved request that never ran has a result")
+	}
+	if len(r.Response.Checks) != 1 || r.Response.Checks[0].Outcome != "failed" {
+		t.Fatalf("checks not kept: %+v", r.Response.Checks)
+	}
+	if r.Response.Body != "" || r.Request.Body != "" {
+		t.Fatal("bodies kept in the summary")
 	}
 }
