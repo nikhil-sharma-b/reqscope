@@ -66,17 +66,10 @@ func TestScenarioAuthorCheckRunEditDeleteAndCLIParity(t *testing.T) {
 	if saved, _ := project.GetScenario(root, id); saved.Steps[1].Bindings["value"].Extract != "id" {
 		t.Fatalf("%+v", saved.Steps)
 	}
-	editorScript(t, `sed 's|^name: .*|name: Renamed|' "$1" > "$1.new" && mv "$1.new" "$1"`)
-	press(m, ":")
-	moveTo(t, m, "Edit as YAML…")
-	runEditor(t, m, send(m, "enter"))
-	if saved, err := project.GetScenario(root, id); err != nil || saved.Name != "Renamed" {
-		t.Fatalf("%+v %v", saved, err)
-	}
 	press(m, ":")
 	moveTo(t, m, "Delete…")
 	press(m, "enter")
-	wantScreen(t, m, "Delete “Renamed”?")
+	wantScreen(t, m, "Delete “Workflow”?")
 	press(m, "down", "enter")
 	if _, err := project.GetScenario(root, id); err == nil {
 		t.Fatal("not deleted")
@@ -222,7 +215,10 @@ func TestScenarioLoginApprovalForTheCLI(t *testing.T) {
 	m := newModel(t, root, 160, 50)
 	approve := func() {
 		press(m, ":")
-		moveTo(t, m, "Approve protected logins…")
+		moveTo(t, m, "Check")
+		press(m, "enter")
+		wantScreen(t, m, "Step 1 logs in to", "needs approval")
+		moveTo(t, m, "Approve step 1…")
 		press(m, "enter")
 	}
 	press(m, "3")

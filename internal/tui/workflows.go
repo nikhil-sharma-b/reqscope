@@ -111,46 +111,6 @@ func (m *Model) scenarioAction(id action) (bool, tea.Cmd) {
 	return true, nil
 }
 
-// writeScenario edits a scenario as YAML. Steps name saved requests by ID;
-// the header lists them so they can be copied in.
-func (m *Model) writeScenario(s project.Scenario, revision string) tea.Cmd {
-	b := toYAML(s)
-	var header strings.Builder
-	header.WriteString("# A scenario runs saved requests in order. The id cannot change.\n")
-	header.WriteString("# Each step: id, caseId, and optionally overrides (variable values),\n")
-	header.WriteString("# extracts (name: /json/pointer) and bindings (variable: {stepId, extract}).\n")
-	header.WriteString("#\n# Saved requests:\n")
-	for _, c := range m.data.cases {
-		method, path := m.caseRoute(c.Request)
-		fmt.Fprintf(&header, "#   %s  %s %s %s\n", c.ID, c.Name, method, path)
-	}
-	if len(m.data.cases) == 0 {
-		header.WriteString("#   none yet; save a request first\n")
-	}
-	header.WriteString("#\n# Example step:\n#   - id: login\n#     caseId: <one of the IDs above>\n#     extracts: {token: /token}\n")
-	return m.editText(header.String()+string(b), "yaml", func(m *Model, text string) (tea.Cmd, error) {
-		var next project.Scenario
-		if err := project.Decode([]byte(text), &next); err != nil {
-			return nil, err
-		}
-		if next.ID != s.ID {
-			return nil, project.Fail("invalid_input", "the id cannot change")
-		}
-		saved, err := project.SaveScenario(m.root, next, revision, false)
-		if err != nil {
-			return nil, err
-		}
-		m.sync()
-		for i, item := range m.filteredScenarios() {
-			if item.ID == saved.ID {
-				m.lists[scenariosTab].cursor = i
-			}
-		}
-		m.ok("Saved “" + saved.Name + "”")
-		return nil, nil
-	})
-}
-
 func (m *Model) approveLogins(s project.ScenarioResource) {
 	if m.data.activeEnv == "" {
 		m.say("Choose an environment first (" + m.keyName(actEnvironment) + ")")

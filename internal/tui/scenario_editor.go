@@ -425,9 +425,7 @@ func (m *Model) openStep(i int) {
 			run: func(m *Model) tea.Cmd { m.valueForm(i, name); return nil }})
 	}
 	c.options = append(c.options,
-		choiceOption{label: "Pass another value…", run: func(m *Model) tea.Cmd { m.valueForm(i, ""); return nil }},
-		choiceOption{label: "Remove step " + strconv.Itoa(i+1), consequence: "later steps stop getting its values", destructive: true, gap: true,
-			run: func(m *Model) tea.Cmd { m.confirmRemoveStep(i); return nil }})
+		choiceOption{label: "Pass another value…", run: func(m *Model) tea.Cmd { m.valueForm(i, ""); return nil }})
 	m.modal = c.open()
 }
 
@@ -482,33 +480,6 @@ func (m *Model) valueForm(i int, name string) {
 		}}
 }
 
-// confirmRemoveStep is a Choice list with Keep selected.
-func (m *Model) confirmRemoveStep(i int) {
-	title := m.stepTitle(i)
-	m.modal = (&choiceModal{title: "Remove " + strings.ToLower(title[:1]) + title[1:] + "?",
-		lines: []string{"Its saved request stays. Later steps stop getting its values."},
-		options: []choiceOption{
-			{label: "Keep step " + strconv.Itoa(i+1)},
-			{label: "Remove step " + strconv.Itoa(i+1), consequence: "later steps stop getting its values", destructive: true,
-				run: func(m *Model) tea.Cmd { m.removeStep(i); return nil }},
-		}}).open()
-}
-
-func (m *Model) removeStep(i int) {
-	e := m.scen
-	if len(e.s.Steps) == 1 && e.revision != "" {
-		m.say("A scenario needs a step. Delete the scenario from the " + m.keyName(actPalette) + " menu instead.")
-		return
-	}
-	previous := e.s.Steps
-	e.s.Steps = slices.Delete(slices.Clone(previous), i, i+1)
-	e.cursor = min(e.cursor, len(e.s.Steps))
-	if err := m.saveScenarioDraft(); err != nil {
-		e.s.Steps = previous
-		m.fail(err)
-	}
-}
-
 // scenarioEditorMenu is the : menu in the editor.
 func (m *Model) scenarioEditorMenu() modal {
 	e := m.scen
@@ -518,44 +489,12 @@ func (m *Model) scenarioEditorMenu() modal {
 			return m.runScenarioByID(e.s.ID)
 		}})
 	}
-	c.options = append(c.options,
-		choiceOption{label: "Add step…", run: func(m *Model) tea.Cmd { m.stepPicker(); return nil }},
-		choiceOption{label: "Check", run: func(m *Model) tea.Cmd { m.checkScenario(e.s, true); return nil }},
-		choiceOption{label: "Rename…", run: func(m *Model) tea.Cmd { m.renameScenario(); return nil }})
-	if e.revision != "" {
-		c.options = append(c.options, choiceOption{label: "Edit as YAML…", run: func(m *Model) tea.Cmd {
-			m.scen = nil
-			return m.writeScenario(e.s, e.revision)
-		}})
-	}
-	if e.cursor < len(e.s.Steps) {
-		i := e.cursor
-		c.options = append(c.options, choiceOption{label: "Remove step " + strconv.Itoa(i+1), consequence: "later steps stop getting its values", destructive: true,
-			run: func(m *Model) tea.Cmd { m.confirmRemoveStep(i); return nil }})
-	}
+	c.options = append(c.options, choiceOption{label: "Check", run: func(m *Model) tea.Cmd { m.checkScenario(e.s, true); return nil }})
 	if s, ok := m.scenarioByID(e.s.ID); ok {
 		c.options = append(c.options, choiceOption{label: "Delete…", run: func(m *Model) tea.Cmd { m.confirmDeleteScenario(s); return nil }})
 	}
 	c.options = append(c.options, allCommands())
 	return c.open()
-}
-
-func (m *Model) renameScenario() {
-	e := m.scen
-	m.modal = &promptModal{title: "Rename the scenario", label: "rename", input: newInput(e.s.Name, "Name"),
-		submit: func(m *Model, name string) (tea.Cmd, error) {
-			name = strings.TrimSpace(name)
-			if name == "" {
-				return nil, project.Fail("invalid_input", "name the scenario")
-			}
-			previous := e.s.Name
-			e.s.Name = name
-			if err := m.saveScenarioDraft(); err != nil {
-				e.s.Name = previous
-				return nil, err
-			}
-			return nil, nil
-		}}
 }
 
 func (m *Model) scenarioByID(id string) (project.ScenarioResource, bool) {
@@ -595,14 +534,10 @@ func (m *Model) scenarioMenu(s project.ScenarioResource) modal {
 			{label: "Run", meta: displayKey(m.keys.key(actRunScenario)), run: func(m *Model) tea.Cmd { return m.runScenario(s) }},
 			{label: "Edit steps…", meta: strconv.Itoa(len(s.Steps)), run: func(m *Model) tea.Cmd { m.openScenarioEditor(s); return nil }},
 			{label: "Check", run: func(m *Model) tea.Cmd { m.checkScenario(s.Scenario, false); return nil }},
-			{label: "Approve protected logins…", run: func(m *Model) tea.Cmd { m.approveLogins(s); return nil }},
 			{label: "Duplicate", run: func(m *Model) tea.Cmd { m.duplicateScenario(s); return nil }},
 			{label: "Delete…", run: func(m *Model) tea.Cmd { m.confirmDeleteScenario(s); return nil }},
 			allCommands(),
 		}}
-	if !slices.ContainsFunc(s.Steps, func(st project.ScenarioStep) bool { return len(st.SecretExtracts) > 0 }) {
-		c.options = slices.DeleteFunc(c.options, func(o choiceOption) bool { return o.label == "Approve protected logins…" })
-	}
 	return c.open()
 }
 
