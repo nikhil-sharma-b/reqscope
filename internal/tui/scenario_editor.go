@@ -515,7 +515,7 @@ func (m *Model) runScenarioByID(id string) tea.Cmd {
 	m.scen = nil
 	m.switchTab(scenariosTab)
 	m.selectScenario(id)
-	return m.runScenario(s)
+	return m.runScenario(s, nil)
 }
 
 func (m *Model) scenarioSubtitle(s project.Scenario, saved bool) string {
@@ -531,7 +531,7 @@ func (m *Model) scenarioMenu(s project.ScenarioResource) modal {
 	c := &choiceModal{title: s.Name, other: searchCommands,
 		lines: []string{quiet.Render(m.scenarioSubtitle(s.Scenario, true))},
 		options: []choiceOption{
-			{label: "Run", meta: displayKey(m.keys.key(actRunScenario)), run: func(m *Model) tea.Cmd { return m.runScenario(s) }},
+			{label: "Run", meta: displayKey(m.keys.key(actRunScenario)), run: func(m *Model) tea.Cmd { return m.runScenario(s, nil) }},
 			{label: "Edit steps…", meta: strconv.Itoa(len(s.Steps)), run: func(m *Model) tea.Cmd { m.openScenarioEditor(s); return nil }},
 			{label: "Check", run: func(m *Model) tea.Cmd { m.checkScenario(s.Scenario, false); return nil }},
 			{label: "Duplicate", run: func(m *Model) tea.Cmd { m.duplicateScenario(s); return nil }},
@@ -683,7 +683,7 @@ func (m *Model) checkScenario(s project.Scenario, inEditor bool) {
 		if p.approve {
 			options = append(options, choiceOption{label: fmt.Sprintf("Approve step %d…", p.step+1), run: func(m *Model) tea.Cmd {
 				if r, ok := m.scenarioByID(s.ID); ok {
-					m.approveLogins(r)
+					m.approveLogins(r, nil)
 				}
 				return nil
 			}})

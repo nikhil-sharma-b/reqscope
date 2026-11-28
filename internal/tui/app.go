@@ -153,6 +153,8 @@ type Model struct {
 	scenarioEvents    chan tea.Msg
 	scenarioApprovals chan scenarioApproval
 	scenarioPaused    bool
+	// scenario is the scenario run on screen, running or finished.
+	scenario *scenarioRun
 }
 
 func New(root string, c KeyConfig) (*Model, error) {
@@ -315,6 +317,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.editorFinished(msg)
 	case scenarioPromptMsg:
 		return m, m.confirmScenarioSend(msg.request)
+	case scenarioProgressMsg:
+		return m, m.scenarioProgress(msg)
 	case scenarioFinishedMsg:
 		m.finishScenario(msg)
 	}

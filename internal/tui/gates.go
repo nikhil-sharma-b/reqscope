@@ -204,20 +204,27 @@ func (m *Model) editEnvVariable(e project.Resource, name string) {
 // the environment's name for a write (G5, G6).
 func (m *Model) confirmProduction(d *draft, request project.RequestDraft, p project.PreparedRequest) {
 	send := func(m *Model) tea.Cmd { return m.startSend(d.key, request, p.Fingerprint) }
+	m.openGate(m.productionGate(d.key, m.filledPath(d), p, send, notSent))
+}
+
+// productionGate is G1 for a read, or G5 and G6 for a write, about to send
+// p to the active environment. path names the request in a write's title;
+// onNo runs when esc cancels.
+func (m *Model) productionGate(key, path string, p project.PreparedRequest, onYes, onNo func(m *Model) tea.Cmd) *gate {
 	env := m.activeEnvName()
 	switch strings.ToUpper(p.Method) {
 	case "GET", "HEAD", "OPTIONS":
-		m.openGate(&gate{key: d.key, notSent: "Not sent. Waiting for your answer.", modal: &confirmModal{
+		return &gate{key: key, notSent: "Not sent. Waiting for your answer.", modal: &confirmModal{
 			title: "Send this request to " + env + "?", yes: "send to " + env, danger: true,
 			lines: []string{"It only reads data. Press y to send or esc to cancel.", "", methodStyle(p.Method).Render(p.Method) + "  " + p.URL},
-			onYes: send, onNo: notSent}})
+			onYes: onYes, onNo: onNo}}
 	default:
-		g := &gate{key: d.key, notSent: "Not sent. Type the environment name."}
+		g := &gate{key: key, notSent: "Not sent. Type the environment name."}
 		g.modal = &typedNameModal{gate: g, name: env, input: newInput("", env),
-			title: p.Method + " " + m.filledPath(d) + " changes data in " + env,
+			title: p.Method + " " + path + " changes data in " + env,
 			lines: []string{"Type " + env + " and press enter to send. esc cancels.", "Nothing is sent until the name matches.", "", methodStyle(p.Method).Render(p.Method) + "  " + p.URL},
-			onYes: send}
-		m.openGate(g)
+			onYes: onYes, onNo: onNo}
+		return g
 	}
 }
 
@@ -231,6 +238,7 @@ type typedNameModal struct {
 	input    *textInput
 	mismatch bool
 	onYes    func(m *Model) tea.Cmd
+	onNo     func(m *Model) tea.Cmd
 }
 
 func (t *typedNameModal) preferredWidth() int { return 76 }
@@ -240,6 +248,9 @@ func (t *typedNameModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc":
 		m.modal = nil
+		if t.onNo != nil {
+			return t.onNo(m)
+		}
 		return notSent(m)
 	case "enter":
 		if t.input.String() == t.name {

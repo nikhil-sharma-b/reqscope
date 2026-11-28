@@ -673,6 +673,7 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 		hideContractValues(result.Contract)
 	}
 	c.sanitizeExchange(&result, used)
+	explainChecks(result.Checks, responseChecks(result, v, endpoint))
 	if captureErr != nil {
 		return result, captureErr
 	}

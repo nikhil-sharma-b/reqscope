@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -98,7 +97,7 @@ func (m *Model) scenarioAction(id action) (bool, tea.Cmd) {
 	}
 	switch id {
 	case actRunScenario:
-		return true, m.runScenario(s)
+		return true, m.runScenario(s, nil)
 	case actDeleteScenario:
 		m.confirmDeleteScenario(s)
 	case actDuplicateScenario:
@@ -106,128 +105,9 @@ func (m *Model) scenarioAction(id action) (bool, tea.Cmd) {
 	case actCheckScenario:
 		m.checkScenario(s.Scenario, false)
 	case actApproveLogins:
-		m.approveLogins(s)
+		m.approveLogins(s, nil)
 	}
 	return true, nil
-}
-
-func (m *Model) approveLogins(s project.ScenarioResource) {
-	if m.data.activeEnv == "" {
-		m.say("Choose an environment first (" + m.keyName(actEnvironment) + ")")
-		return
-	}
-	review, err := project.ReviewScenarioExtractions(m.root, m.data.activeEnv, s.ID)
-	if err != nil {
-		m.fail(err)
-		return
-	}
-	lines := []string{"The CLI may reuse these protected values from login responses,", "and only send them to these destinations:", ""}
-	for _, step := range review.Scenario.Steps {
-		if len(step.SecretExtracts) == 0 {
-			continue
-		}
-		lines = append(lines, bold.Render("Step "+step.ID))
-		for _, name := range sortedKeys(step.SecretExtracts) {
-			x := step.SecretExtracts[name]
-			lines = append(lines, "  "+name+quiet.Render(" from ")+x.Pointer)
-			for _, dest := range x.Destinations {
-				field := dest.Field
-				if field == "" {
-					field = "body"
-				}
-				lines = append(lines, quiet.Render("    → ")+dest.Kind+" in "+dest.In+" "+field+quiet.Render(" at ")+dest.Destination)
-			}
-		}
-	}
-	lines = append(lines, "", quiet.Render("Environment  ")+m.envName(review.Access.EnvironmentID)+quiet.Render("  "+review.Access.Classification))
-	m.modal = &confirmModal{title: "Approve protected logins?", lines: lines, yes: "approve", onYes: func(m *Model) tea.Cmd {
-		if err := project.ApproveScenarioExtractions(m.root, m.data.activeEnv, s.ID, review.Fingerprint); err != nil {
-			m.fail(err)
-			return nil
-		}
-		m.ok("Approved for “" + s.Name + "” in " + m.envName(m.data.activeEnv))
-		return nil
-	}}
-}
-
-// runScenario runs on its own goroutine. Before each production send it
-// pauses and hands the decision back to the person through a message.
-func (m *Model) runScenario(s project.ScenarioResource) tea.Cmd {
-	if m.busy != nil {
-		m.say("Wait for the running request, or press esc to cancel it")
-		return nil
-	}
-	if m.data.activeEnv == "" {
-		m.modal = m.envPicker("Choose where the scenario sends requests, then press " + m.keyName(actRunScenario) + " again.")
-		return nil
-	}
-	run, err := project.SnapshotScenario(m.root, s.ID)
-	if err != nil {
-		m.fail(err)
-		return nil
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	events := make(chan tea.Msg, 1)
-	approvals := make(chan scenarioApproval, 1)
-	m.scenarioEvents, m.scenarioApprovals = events, approvals
-	m.busy = &busy{label: "Running " + s.Name + "…", cancel: cancel}
-	root, env, creds := m.root, m.data.activeEnv, m.credentials
-	return func() tea.Msg {
-		go func() {
-			report, err := run.Run(ctx, root, env, project.ScenarioOptions{SendOptions: project.SendOptions{Interactive: true, Credentials: creds}, Confirm: func(ctx context.Context, p project.PreparedRequest) (string, error) {
-				select {
-				case events <- scenarioPromptMsg{p}:
-				case <-ctx.Done():
-					return "", project.Fail("cancelled", "scenario cancelled")
-				}
-				select {
-				case a := <-approvals:
-					return a.fingerprint, a.err
-				case <-ctx.Done():
-					return "", project.Fail("cancelled", "scenario cancelled")
-				}
-			}})
-			events <- scenarioFinishedMsg{report, err}
-		}()
-		return <-events
-	}
-}
-
-func (m *Model) awaitScenario() tea.Cmd {
-	events := m.scenarioEvents
-	return func() tea.Msg { return <-events }
-}
-
-func (m *Model) confirmScenarioSend(p project.PreparedRequest) tea.Cmd {
-	approvals := m.scenarioApprovals
-	m.scenarioPaused = true
-	m.modal = &confirmModal{title: "Send to production?", yes: "send", danger: true,
-		lines: []string{methodStyle(p.Method).Render(p.Method) + "  " + p.URL, "", quiet.Render("The scenario is paused before this step. Cancelling stops the remaining steps.")},
-		onYes: func(m *Model) tea.Cmd {
-			m.scenarioPaused = false
-			approvals <- scenarioApproval{fingerprint: p.Fingerprint}
-			return m.awaitScenario()
-		},
-		onNo: func(m *Model) tea.Cmd { return m.cancelBusy() }}
-	return nil
-}
-
-func (m *Model) finishScenario(msg scenarioFinishedMsg) {
-	if m.busy != nil && m.busy.cancel != nil {
-		m.busy.cancel()
-	}
-	m.busy = nil
-	m.refreshCaseRuns()
-	m.scenarioEvents, m.scenarioApprovals, m.scenarioPaused = nil, nil, false
-	m.modal = m.reportViewer(m.scenarioName(msg.report.ScenarioID), msg.report)
-	switch {
-	case msg.err != nil:
-		m.fail(msg.err)
-	case msg.report.Successful:
-		m.ok("Scenario passed")
-	default:
-		m.fail(fmt.Errorf("scenario failed"))
-	}
 }
 
 func (m *Model) reportViewer(name string, r project.ScenarioReport) modal {

@@ -427,3 +427,68 @@ func TestFailedScenarioHistoryCanBeReopenedPinnedAndBounded(t *testing.T) {
 		t.Fatal(page, err)
 	}
 }
+
+func TestScenarioProgressStopAndRunFromAFailedStep(t *testing.T) {
+	var paths []string
+	var fail atomic.Bool
+	fail.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/check" && fail.Load() {
+			w.WriteHeader(http.StatusNotFound)
+		}
+		io.WriteString(w, `{"id":"made-`+fmt.Sprint(len(paths))+`"}`)
+	}))
+	defer server.Close()
+	root := requestWorkspace(t, server.URL)
+	producer := scenarioCase(t, root, "/make")
+	checker := scenarioCase(t, root, "/check?id={{id}}")
+	checker.Validation = map[string]any{"assertions": []any{map[string]any{"kind": "status-equals", "value": 200}}}
+	checker, err := project.SaveCase(root, checker.Case, checker.Revision, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := scenarioSave(t, root, []project.ScenarioStep{
+		{ID: "make", CaseID: producer.ID, Extracts: map[string]string{"id": "/id"}},
+		{ID: "check", CaseID: checker.ID, Bindings: map[string]project.ScenarioBinding{"id": {StepID: "make", Extract: "id"}}},
+		{ID: "after", CaseID: producer.ID},
+	}, false)
+	var states []string
+	report, err := project.RunScenario(context.Background(), root, "staging", s.ID, project.ScenarioOptions{Progress: func(p project.ScenarioProgress) {
+		states = append(states, fmt.Sprintf("%d:%s:%d", p.Index, p.State, p.Status))
+	}})
+	if err == nil || report.Steps[1].Outcome != "failed" || report.Steps[2].Outcome != "skipped" {
+		t.Fatalf("%v %+v", err, report.Steps)
+	}
+	if got := strings.Join(states, " "); got != "0:sending:0 0:passed:200 1:sending:0 1:failed:404 2:skipped:0" {
+		t.Fatal(got)
+	}
+	var failed project.CheckResult
+	for _, c := range report.Steps[1].Exchange.Checks {
+		failed = c
+	}
+	if failed.Expected != "200" || failed.Actual != "404" {
+		t.Fatalf("%+v", failed)
+	}
+	// Running again from the failed step reuses the value step one passed.
+	fail.Store(false)
+	again, err := project.RunScenario(context.Background(), root, "staging", s.ID, project.ScenarioOptions{From: "check", Reuse: report.Values})
+	if err != nil || !again.Successful || again.Steps[0].Outcome != "reused" || len(paths) != 4 || paths[2] != "/check?id=made-1" {
+		t.Fatalf("%v %+v %v", err, again.Steps, paths)
+	}
+	// Stop lets the current step finish and sends nothing after it.
+	stop := false
+	stopped, err := project.RunScenario(context.Background(), root, "staging", s.ID, project.ScenarioOptions{Stop: func() bool { return stop }, Progress: func(p project.ScenarioProgress) {
+		if p.State == "passed" {
+			stop = true
+		}
+	}})
+	var pe *project.Error
+	if !errors.As(err, &pe) || pe.Code != "cancelled" || len(paths) != 5 || stopped.Steps[1].Outcome != "skipped" || stopped.Steps[1].Reason != "not sent: stopped" {
+		t.Fatalf("%v %+v %v", err, stopped.Steps, paths)
+	}
+	if _, err := project.RunScenario(context.Background(), root, "staging", s.ID, project.ScenarioOptions{From: "gone"}); err == nil {
+		t.Fatal("ran from a missing step")
+	}
+}

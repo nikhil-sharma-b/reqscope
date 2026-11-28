@@ -15,6 +15,9 @@ type CheckResult struct {
 	Kind    string `json:"kind"`
 	Outcome string `json:"outcome"`
 	Message string `json:"message,omitempty"`
+	// Expected and Actual explain a failed assertion.
+	Expected string `json:"expected,omitempty"`
+	Actual   string `json:"actual,omitempty"`
 }
 type assertion struct {
 	Kind      string          `json:"kind"`
@@ -226,6 +229,19 @@ func typedEqual(a, b any) bool {
 		return reflect.DeepEqual(a, b)
 	}
 }
+
+// explainChecks keeps Expected and Actual only on failed checks, taking
+// them from explained: the same checks run again on the response once it
+// is redacted, so a protected value is never repeated.
+func explainChecks(checks, explained []CheckResult) {
+	for i := range checks {
+		checks[i].Expected, checks[i].Actual = "", ""
+		if checks[i].Outcome == "failed" && i < len(explained) {
+			checks[i].Expected, checks[i].Actual = explained[i].Expected, explained[i].Actual
+		}
+	}
+}
+
 func responseChecks(r Exchange, v validation, ep *Endpoint) []CheckResult {
 	checks := []CheckResult{}
 	body, bodyErr := jsonValue(r.Body)
@@ -233,18 +249,26 @@ func responseChecks(r Exchange, v validation, ep *Endpoint) []CheckResult {
 	for _, a := range v.Assertions {
 		outcome := "passed"
 		pass := false
+		var expected, actual string
 		switch a.Kind {
 		case "status-equals":
 			var n int
 			_ = json.Unmarshal(a.Value, &n)
 			pass = r.Status == n
+			expected, actual = strconv.Itoa(n), strconv.Itoa(r.Status)
 		case "status-range":
 			pass = r.Status >= a.Min && r.Status <= a.Max
+			expected, actual = fmt.Sprintf("%d–%d", a.Min, a.Max), strconv.Itoa(r.Status)
 		case "header-present":
 			_, pass = r.Headers[http.CanonicalHeaderKey(a.Name)]
+			expected, actual = a.Name+" present", "missing"
 		case "header-equals", "header-contains":
 			var s string
 			_ = json.Unmarshal(a.Value, &s)
+			expected, actual = a.Name+": "+s, strings.Join(r.Headers.Values(a.Name), ", ")
+			if actual == "" {
+				actual = "missing"
+			}
 			for _, actual := range r.Headers.Values(a.Name) {
 				if a.Kind == "header-equals" && actual == s || a.Kind == "header-contains" && strings.Contains(actual, s) {
 					pass = true
@@ -257,11 +281,28 @@ func responseChecks(r Exchange, v validation, ep *Endpoint) []CheckResult {
 			} else if bodyErr == nil {
 				pass = matchesJSONAssertion(body, a)
 			}
+			where := a.Pointer
+			if a.Path != nil {
+				where = *a.Path
+			}
+			expected, actual = where+" present", "missing"
+			if a.Path != nil {
+				actual = "no match at every value"
+			}
+			if a.Kind == "json-equals" {
+				expected = where + " = " + string(a.Value)
+			}
+			if bodyErr == nil && a.Path == nil {
+				if v, ok := pointerValue(body, a.Pointer); ok {
+					b, _ := json.Marshal(v)
+					actual = string(b)
+				}
+			}
 		}
 		if outcome == "passed" && !pass {
 			outcome = "failed"
 		}
-		checks = append(checks, CheckResult{Kind: a.Kind, Outcome: outcome})
+		checks = append(checks, CheckResult{Kind: a.Kind, Outcome: outcome, Expected: expected, Actual: actual})
 	}
 	if v.ResponseSchema {
 		check := CheckResult{Kind: "response-schema", Outcome: "passed"}
