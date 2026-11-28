@@ -125,7 +125,7 @@ func TestEndpointFindAndTagGroups(t *testing.T) {
 	press(m, "enter")
 	moveTo(t, m, "Create pet")
 	press(m, "enter")
-	wantScreen(t, m, "‹ Endpoints", "POST /pets")
+	wantScreen(t, m, "from the contract for POST /pets")
 	press(m, "esc", "esc", "/", "x", "y", "z")
 	wantScreen(t, m, "No endpoints match")
 	press(m, "esc")

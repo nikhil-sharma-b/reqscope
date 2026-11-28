@@ -140,7 +140,7 @@ func actionTable() []actionDef {
 
 		{actFind, "find", "Find text in the response", []string{"/"}, []scope{scopeResponse}, 2},
 		{actCopy, "copy", "Copy the response body", []string{"y"}, []scope{scopeResponse}, 4},
-		{actHeaders, "headers", "Show or hide response headers", []string{"H"}, []scope{scopeResponse}, 5},
+		{actHeaders, "headers", "Show the response headers or the body", []string{"enter", "H"}, []scope{scopeResponse}, 5},
 
 		{actRenameProject, "", "Rename the project", nil, []scope{scopeCommand}, 0},
 		{actValidateProject, "", "Check the project files", nil, []scope{scopeCommand}, 0},

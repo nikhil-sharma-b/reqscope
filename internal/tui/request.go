@@ -7,16 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/google/uuid"
 	"github.com/nikhil-sharma-b/reqscope/internal/project"
 )
@@ -51,6 +50,17 @@ type draft struct {
 	// stashForm the form fields while it is not, so cycling types loses nothing.
 	stash     string
 	stashForm []project.FormField
+
+	// contractType is the media type the contract gives the body.
+	contractType string
+	// bodyDiff is the last change made to the body in the editor, shown
+	// under the body row until the request is sent.
+	bodyDiff []diffLine
+	// sending is set while this draft's request is in flight, from
+	// sendStart; cancelled is how long it ran when cancelled.
+	sending   bool
+	sendStart time.Time
+	cancelled time.Duration
 }
 
 func encodeDraft(d project.RequestDraft) string {
@@ -93,12 +103,18 @@ const (
 	rowGhost
 	rowAdd
 	rowBody
+	// rowOptional is a contract input the request does not send yet;
+	// rowDefault one whose contract default applies until it is edited.
+	rowOptional
+	rowDefault
 )
 
 type formRow struct {
 	key, section, label, value, ghost, note string
 	kind                                    rowKind
 	required                                bool
+	// guide is the contract's description of the input, when it has one.
+	guide *project.GuidedField
 }
 
 var templateParam = regexp.MustCompile(`\{\{[^{}]*\}\}|\{([^{}]+)\}`)
@@ -160,88 +176,6 @@ func bodyLabel(kind string) string {
 	return "raw"
 }
 
-// rows lays the request out as the sections a person fills in.
-func (m *Model) rows(d *draft) []formRow {
-	r := d.request
-	rows := []formRow{{key: "url", kind: rowURL, label: r.Method, value: r.URL}}
-	if r.EndpointID == "" && len(m.moduleChoices()) > 0 {
-		name := "none, use a full URL"
-		if r.Module != "" {
-			name = m.moduleName(r.Module)
-		}
-		rows = append(rows, formRow{key: "module", kind: rowModule, label: "API", value: name})
-	}
-	for _, name := range pathParams(r.URL) {
-		row := formRow{key: "path:" + name, section: "Path", label: name, value: r.Path[name], kind: rowValue, required: true}
-		if g, ok := d.suggestion("path", name); ok {
-			row.ghost = ghostText(g)
-		}
-		rows = append(rows, row)
-	}
-	pairs := func(section, in, prefix string, fields []project.RequestField) {
-		present := map[string]bool{}
-		for i, f := range fields {
-			present[strings.ToLower(f.Name)] = true
-			rows = append(rows, formRow{key: prefix + ":" + strconv.Itoa(i), section: section, label: f.Name, value: f.Value, kind: rowValue})
-		}
-		for _, g := range d.guidedFor(in) {
-			if !present[strings.ToLower(g.Name)] {
-				rows = append(rows, formRow{key: "g" + prefix + ":" + g.Name, section: section, label: g.Name, ghost: ghostText(g), kind: rowGhost, required: g.Required})
-			}
-		}
-		rows = append(rows, formRow{key: "add:" + prefix, section: section, label: "+ add", kind: rowAdd})
-	}
-	pairs("Query", "query", "query", r.Query)
-	pairs("Headers", "header", "header", r.Headers)
-	switch r.BodyType {
-	case "form", "multipart":
-		rows = append(rows, formRow{key: "body", section: "Body", label: bodyLabel(r.BodyType), kind: rowBody})
-		present := map[string]bool{}
-		for i, f := range r.Form {
-			present[f.Name] = true
-			value := f.Value
-			if f.File != "" {
-				value = "@" + m.displayPath(f.File)
-			}
-			rows = append(rows, formRow{key: "form:" + strconv.Itoa(i), section: "Body", label: f.Name, value: value, kind: rowValue})
-		}
-		for _, g := range d.guided {
-			if (g.In == "form" || g.In == "file") && !present[g.Name] {
-				ghost := ghostText(g)
-				if g.In == "file" {
-					ghost = "a file — press " + "f" + " to attach"
-				}
-				rows = append(rows, formRow{key: "g" + g.In + ":" + g.Name, section: "Body", label: g.Name, ghost: ghost, kind: rowGhost, required: g.Required})
-			}
-		}
-		rows = append(rows, formRow{key: "add:form", section: "Body", label: "+ add", kind: rowAdd})
-	default:
-		value := ""
-		switch {
-		case r.BodyFile != "":
-			value = "@" + m.displayPath(r.BodyFile)
-		case r.Body == "":
-			value = ""
-		default:
-			n := strings.Count(strings.TrimRight(r.Body, "\n"), "\n") + 1
-			value = fmt.Sprintf("%d line%s", n, plural(n, "", "s"))
-		}
-		row := formRow{key: "body", section: "Body", label: bodyLabel(r.BodyType), value: value, kind: rowBody}
-		if g, ok := d.suggestion("body", "body"); ok {
-			row.required = g.Required
-			if g.Suggestion != nil {
-				row.ghost = "press " + m.keyName(actBody) + " to use the example"
-			}
-		}
-		rows = append(rows, row)
-	}
-	for _, name := range sortedKeys(r.Variables) {
-		rows = append(rows, formRow{key: "var:" + name, section: "Variables", label: name, value: r.Variables[name], kind: rowValue})
-	}
-	rows = append(rows, formRow{key: "add:var", section: "Variables", label: "+ add", kind: rowAdd})
-	return rows
-}
-
 func (m *Model) currentRow() (formRow, bool) {
 	if m.req == nil {
 		return formRow{}, false
@@ -288,232 +222,6 @@ func (d *draft) scrollResponse(id action, page int) {
 		d.scroll -= page
 	}
 	d.scroll = max(0, d.scroll)
-}
-
-// destination shows where the request will go, worked out from loaded data
-// alone. The URL is the one thing on this screen that is never cut short.
-func (m *Model) destination(d *draft) (string, bool) {
-	r := d.request
-	if r.Disconnected {
-		return "This endpoint was removed from the contract. Press " + m.keyName(actEditRaw) + " to relink or detach it.", false
-	}
-	e, ok := m.envByID(m.data.activeEnv)
-	if !ok {
-		return "Choose an environment to see where this goes (" + m.keyName(actEnvironment) + ")", false
-	}
-	vars := map[string]string{}
-	for k, v := range m.data.snapshot.Manifest.Variables {
-		vars[k] = v
-	}
-	for k, v := range e.Variables {
-		vars[k] = v
-	}
-	for k, v := range r.Variables {
-		vars[k] = v
-	}
-	expand := func(s string) string {
-		return templateParam.ReplaceAllStringFunc(s, func(t string) string {
-			if strings.HasPrefix(t, "{{") {
-				name := strings.TrimSpace(t[2 : len(t)-2])
-				if v, ok := vars[name]; ok && !strings.HasPrefix(name, "secret:") {
-					return v
-				}
-				return t
-			}
-			if v := r.Path[t[1:len(t)-1]]; v != "" {
-				return url.PathEscape(v)
-			}
-			return t
-		})
-	}
-	target := expand(r.URL)
-	if !isURL(target) {
-		base := ""
-		if m.data.reviewEnv == e.ID {
-			base = m.data.review.BaseURLs[r.Module]
-		}
-		if base == "" {
-			base = e.BaseURLs[r.Module]
-		}
-		if base == "" {
-			name := m.moduleName(r.Module)
-			if r.Module == "" {
-				return "Choose an API above, or type a full URL", false
-			}
-			return "No base URL for " + name + " in " + e.Name + ". Add one in Environments (" + m.keyName(actTab5) + ").", false
-		}
-		target = strings.TrimRight(expand(base), "/") + "/" + strings.TrimLeft(target, "/")
-	}
-	// Like history and confirmations, the preview leaves query values and
-	// credentials out; query values are listed in the Query section below.
-	// It is cut by hand rather than re-encoded so unfilled {params} read as
-	// they were written.
-	if u, err := url.Parse(target); err == nil && u.User != nil {
-		target = strings.Replace(target, u.User.String()+"@", "", 1)
-	}
-	if i := strings.IndexAny(target, "?#"); i >= 0 {
-		target = target[:i]
-	}
-	return target, true
-}
-
-func (m *Model) requestView(width, height int) []string {
-	d := m.req
-	crumb := quiet.Render("‹ "+tabNames[m.tab]+"  ") + bold.Render(d.title())
-	switch {
-	case d.deleted:
-		crumb += warnStyle.Render("  deleted on disk")
-	case d.conflict != nil:
-		crumb += warnStyle.Render("  changed on disk")
-	case d.dirty():
-		crumb += warnStyle.Render("  edited")
-	}
-	lines := []string{" " + clip(crumb, width-2)}
-	height--
-	form := func(w int, focused bool) []string {
-		return drawPane(pane{title: "Request", other: m.otherPane("Response"), lines: m.formLines(d, w-4, height-2, focused), focused: focused}, w, height)
-	}
-	response := func(w int, focused bool) []string {
-		body, scroll := m.responseLines(d, w-4, height-2, focused)
-		return drawPane(pane{title: "Response", other: m.otherPane("Request"), lines: body, scroll: scroll, focused: focused}, w, height)
-	}
-	if width >= splitWidth {
-		left := width * 52 / 100
-		return append(lines, join(height, form(left, !m.respFocus), response(width-left, m.respFocus))...)
-	}
-	if m.respFocus {
-		return append(lines, response(width, true)...)
-	}
-	return append(lines, form(width, true)...)
-}
-
-func (m *Model) formLines(d *draft, width, height int, focused bool) []string {
-	rows := m.rows(d)
-	d.cursor = max(0, min(d.cursor, len(rows)-1))
-	labelWidth := 6
-	for _, r := range rows {
-		if r.kind == rowValue || r.kind == rowGhost {
-			labelWidth = max(labelWidth, ansi.StringWidth(r.label))
-		}
-	}
-	labelWidth = min(labelWidth, max(8, width/3))
-	var lines []string
-	cursorLine := 0
-	section := ""
-	for i, r := range rows {
-		if r.section != section {
-			section = r.section
-			lines = append(lines, "")
-			lines = append(lines, heading(section, width))
-		}
-		selected := focused && i == d.cursor
-		if i == d.cursor {
-			cursorLine = len(lines)
-		}
-		lines = append(lines, m.formRowLine(d, r, i == d.cursor, selected, labelWidth, width))
-		if r.kind == rowURL {
-			dest, ok := m.destination(d)
-			for _, line := range wrap(dest, width-2) {
-				if ok {
-					// Parameters still to fill stand out in the address.
-					lines = append(lines, "  "+styledPath(line, quiet))
-				} else {
-					lines = append(lines, "  "+warnStyle.Render(line))
-				}
-			}
-		}
-		if r.kind == rowBody && d.request.BodyType != "form" && d.request.BodyType != "multipart" {
-			preview := bodyPreview(d.request, width-4)
-			limit := max(3, height/3)
-			for j, line := range preview {
-				if j >= limit {
-					lines = append(lines, "    "+quiet.Render(fmt.Sprintf("… %d more lines", len(preview)-limit)))
-					break
-				}
-				lines = append(lines, "    "+line)
-			}
-		}
-	}
-	if len(lines) > 0 && lines[0] == "" {
-		lines = lines[1:]
-		cursorLine--
-	}
-	margin := 2
-	if cursorLine < d.offset+margin {
-		d.offset = cursorLine - margin
-	}
-	if cursorLine >= d.offset+height-margin {
-		d.offset = cursorLine - height + margin + 1
-	}
-	d.offset = max(0, min(d.offset, len(lines)-height))
-	if d.offset > 0 {
-		lines = lines[d.offset:]
-	}
-	return lines
-}
-
-func (m *Model) formRowLine(d *draft, r formRow, current, selected bool, labelWidth, width int) string {
-	gutter := " "
-	if selected {
-		gutter = accent.Render("▌")
-	}
-	editing := current && d.editing != nil
-	switch r.kind {
-	case rowURL:
-		method := sp(pad(r.label, 7), methodStyle(r.label))
-		if editing {
-			return gutter + row([]span{method}, 8, selected) + d.editing.view(width-9, true)
-		}
-		spans := []span{method, plain(" ")}
-		if r.value == "" {
-			spans = append(spans, sp("enter a path or full URL", quiet))
-		} else {
-			spans = append(spans, pathSpans(r.value)...)
-		}
-		return gutter + row(spans, width-1, selected)
-	case rowAdd:
-		label := quiet
-		if selected {
-			label = lipglossPlain
-		}
-		if editing {
-			return gutter + " " + d.editing.view(width-2, true)
-		}
-		return gutter + row([]span{sp(" "+r.label, label)}, width-1, selected)
-	case rowBody:
-		spans := []span{plain(" "), sp(r.label, accent)}
-		if r.value != "" {
-			spans = append(spans, plain("  "), sp(r.value, quiet))
-		} else if d.request.BodyType != "form" && d.request.BodyType != "multipart" {
-			spans = append(spans, plain("  "), sp("empty", quiet))
-		}
-		if r.required && r.value == "" {
-			spans = append(spans, plain("  "), sp("required", accent))
-		}
-		if r.ghost != "" && r.value == "" {
-			spans = append(spans, plain("  "), sp(r.ghost, quiet))
-		}
-		return gutter + row(spans, width-1, selected)
-	}
-	labelStyle := lipglossPlain
-	if r.kind == rowGhost {
-		labelStyle = quiet
-	}
-	spans := []span{plain(" "), sp(pad(r.label, labelWidth), labelStyle), plain("  ")}
-	valueWidth := width - labelWidth - 4
-	if editing {
-		return gutter + row(spans, labelWidth+3, selected) + d.editing.view(valueWidth, true)
-	}
-	switch {
-	case r.value != "":
-		spans = append(spans, plain(r.value))
-	case r.ghost != "":
-		spans = append(spans, sp(r.ghost, quiet), plain("  "))
-	}
-	if r.required && r.value == "" {
-		spans = append(spans, sp("required", accent))
-	}
-	return gutter + row(spans, width-1, selected)
 }
 
 // displayPath shortens a file path for display: relative inside the
@@ -577,91 +285,6 @@ func bodyLines(ex project.Exchange) []string {
 		text = out.String()
 	}
 	return strings.Split(strings.TrimRight(text, "\n"), "\n")
-}
-
-// responseLines is the response as it fits the pane, and the body's scroll
-// position for the frame.
-func (m *Model) responseLines(d *draft, width, height int, focused bool) ([]string, scrollInfo) {
-	ex := d.exchange
-	if ex == nil {
-		if m.busy != nil {
-			return []string{"", quiet.Render("Waiting for the response…")}, scrollInfo{}
-		}
-		return []string{"", quiet.Render("Nothing sent yet."), "", hint(m.keyName(actSend), "send this request")}, scrollInfo{}
-	}
-	var head []string
-	if ex.Status != 0 {
-		head = append(head, statusBadge(ex.Status, statusText(ex.Status))+"  "+quiet.Render(fmt.Sprintf("%d ms   %s", ex.DurationMS, humanBytes(ex.RetainedBytes))))
-	} else {
-		head = append(head, badBadge.Render("no response"))
-	}
-	if ex.Method != "" {
-		head = append(head, quiet.Render(clip(ex.Method+" "+ex.Destination, width)))
-	}
-	if ex.CaseID != "" && !ex.Draft {
-		head = append(head, quiet.Render("Sent as saved"))
-	} else if ex.CaseID != "" {
-		head = append(head, warnStyle.Render("Sent with unsaved edits"))
-	}
-	for _, c := range ex.Checks {
-		mark, style := "✓", okStyle
-		switch c.Outcome {
-		case "failed":
-			mark, style = "✕", badStyle
-		case "passed":
-		default:
-			mark, style = "•", quiet
-		}
-		text := c.Kind + " " + c.Outcome
-		if c.Message != "" {
-			text += "  " + c.Message
-		}
-		head = append(head, style.Render(mark+" ")+clip(text, width-2))
-	}
-	if len(ex.Headers) > 0 {
-		if d.headers {
-			head = append(head, "", heading("Headers", width))
-			for _, name := range sortedKeys(ex.Headers) {
-				for _, v := range ex.Headers[name] {
-					head = append(head, clip(accent.Render(name)+quiet.Render(": ")+v, width))
-				}
-			}
-		} else {
-			head = append(head, quiet.Render(fmt.Sprintf("%d headers  ", len(ex.Headers)))+hint(m.keyName(actHeaders), "show"))
-		}
-	}
-	head = append(head, "", heading("Body", width))
-	switch {
-	case ex.BodyWithheld:
-		head = append(head, warnStyle.Render("Body withheld: it held authentication data that could not be safely redacted."))
-	case ex.Binary:
-		head = append(head, quiet.Render("Binary body; nothing to show or copy."))
-	case len(d.body) == 0:
-		head = append(head, quiet.Render("Empty body"))
-	}
-	body := d.body
-	if d.find != nil {
-		q := strings.ToLower(d.find.String())
-		var hits []string
-		for _, line := range body {
-			if q == "" || strings.Contains(strings.ToLower(line), q) {
-				hits = append(hits, line)
-			}
-		}
-		body = hits
-		findLine := accent.Render("/ ") + d.find.view(width-20, d.finding) + "  " + quiet.Render(fmt.Sprintf("%d line%s", len(hits), plural(len(hits), "", "s")))
-		head = append([]string{findLine}, head...)
-	}
-	if ex.Truncated {
-		body = append(append([]string(nil), body...), "", warnStyle.Render("Truncated: the rest of the body was not kept, so checks on it are incomplete."))
-	}
-	room := max(1, height-len(head))
-	d.scroll = max(0, min(d.scroll, len(body)-room))
-	lines := head
-	for i := d.scroll; i < len(body) && len(lines) < height; i++ {
-		lines = append(lines, clip(jsonLine(body[i]), width))
-	}
-	return lines, scrollInfo{d.scroll, room, len(body)}
 }
 
 // inputKey feeds keys to whichever text field is open on the screen.
@@ -787,12 +410,12 @@ func (m *Model) requestAction(id action) (bool, tea.Cmd) {
 		if prefix == "" || prefix == "form" && d.request.BodyType != "form" && d.request.BodyType != "multipart" {
 			prefix = "query"
 		}
-		for i, r := range m.rows(d) {
-			if r.key == "add:"+prefix {
-				d.cursor = i
-				return true, m.editRow(d)
-			}
+		placeholder := "name=value"
+		if prefix == "header" {
+			placeholder = "Name: value"
 		}
+		d.editing, d.editKey = newInput("", placeholder), "add:"+prefix
+		m.selectRow(d, d.editKey)
 	case actRemove:
 		m.removeRow(d)
 	case actMethodCycle:
@@ -891,6 +514,10 @@ func (m *Model) editRow(d *draft) tea.Cmd {
 		m.attachFile(d, strings.TrimPrefix(row.key, "gfile:"))
 		return nil
 	}
+	if row.kind == rowOptional {
+		m.addOptional(d, row)
+		return nil
+	}
 	value, placeholder := row.value, ""
 	switch {
 	case row.kind == rowGhost:
@@ -950,10 +577,18 @@ func (m *Model) commitEdit(d *draft, key, value string) {
 		}
 	case "var":
 		r.Variables[rest] = value
-	case "gquery":
+	case "gquery", "dquery", "oquery":
 		r.Query = append(r.Query, project.RequestField{Name: rest, Value: value})
-	case "gheader":
+		if kind == "oquery" {
+			m.ok(rest + " added to the query")
+		}
+	case "gheader", "dheader", "oheader":
 		r.Headers = append(r.Headers, project.RequestField{Name: rest, Value: value})
+		if kind == "oheader" {
+			m.ok(rest + " added to the headers")
+		}
+	case "ctype":
+		r.ContentType = strings.TrimSpace(value)
 	case "gform":
 		r.Form = append(r.Form, project.FormField{Name: rest, Value: value})
 	case "add":
@@ -1001,6 +636,8 @@ func (m *Model) removeRow(d *draft) {
 		r.Form = append(r.Form[:index], r.Form[index+1:]...)
 	case "var":
 		delete(r.Variables, rest)
+	case "ctype":
+		r.ContentType = ""
 	case "path":
 		delete(r.Path, rest)
 	case "body":
@@ -1060,7 +697,7 @@ func (m *Model) openEndpoint(e project.EndpointMatch) {
 	if d == nil {
 		r, guided := project.EndpointDraft(e.Endpoint)
 		d = newDraft(key, r)
-		d.guided = guided
+		d.guided, d.contractType = guided, r.ContentType
 		d.label = e.Method + " " + e.Path
 		m.drafts[key] = d
 	}
@@ -1108,7 +745,11 @@ func (m *Model) loadCase(d *draft, c project.CaseResource) {
 	d.conflict, d.deleted = nil, false
 	d.guided = nil
 	if e, ok := m.data.endpoints[c.Request.EndpointID]; ok {
-		_, d.guided = project.EndpointDraft(*e)
+		var r project.RequestDraft
+		r, d.guided = project.EndpointDraft(*e)
+		d.contractType = r.ContentType
+	} else {
+		d.contractType = ""
 	}
 }
 
@@ -1163,6 +804,10 @@ func (m *Model) send() tea.Cmd {
 		m.modal = m.envPicker("Choose where to send requests, then press " + m.keyName(actSend) + " again.")
 		return nil
 	}
+	if missing := m.requiredMissing(d); len(missing) > 0 {
+		m.warn("Fill " + listNames(missing) + " to send")
+		return nil
+	}
 	request := project.CloneDraft(d.request)
 	root, env, creds, key := m.root, m.data.activeEnv, m.credentials, d.key
 	return m.waitFor("Preparing the request…", func() applyMsg {
@@ -1197,8 +842,11 @@ func (m *Model) startSend(key string, request project.RequestDraft, confirmation
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	method, _ := m.caseRoute(request)
-	m.busy = &busy{label: "Sending " + method + " request…", cancel: cancel}
+	m.busy = &busy{label: "Sending…", cancel: cancel, started: m.clock()}
+	d.sending, d.sendStart, d.cancelled, d.bodyDiff = true, m.clock(), 0, nil
+	if m.req == d {
+		m.respFocus = true
+	}
 	caseID, draftInputs := "", true
 	var validation map[string]any
 	if d.caseRes != nil {
@@ -1214,21 +862,28 @@ func (m *Model) startSend(key string, request project.RequestDraft, confirmation
 
 func (m *Model) finishSend(msg exchangeMsg) tea.Cmd {
 	msg.cancel()
+	cancelled := m.busy != nil && m.busy.cancelled && msg.result.Status == 0
 	m.busy = nil
 	m.refreshCaseRuns()
 	d := m.drafts[msg.key]
+	if d != nil {
+		d.sending = false
+		if cancelled {
+			// Nothing came back, so there is no response to show.
+			d.exchange, d.body, d.cancelled = nil, nil, max(m.clock().Sub(d.sendStart), time.Millisecond)
+			m.warn("Cancelled")
+			return nil
+		}
+	}
 	if d != nil && (msg.result.RunID != "" || msg.result.Status != 0) {
 		d.setExchange(msg.result)
-		if m.width < splitWidth && m.req == d {
-			m.respFocus = true
-		}
 	}
 	ex := msg.result
 	if ex.Status == 0 {
 		m.fail(msg.err)
 		return nil
 	}
-	text := fmt.Sprintf("%s in %d ms", statusText(ex.Status), ex.DurationMS)
+	text := fmt.Sprintf("%d in %d ms", ex.Status, ex.DurationMS)
 	failed := 0
 	for _, c := range ex.Checks {
 		if c.Outcome == "failed" {
@@ -1412,7 +1067,7 @@ func (m *Model) editBody(d *draft) tea.Cmd {
 		}
 		example = true
 	}
-	return m.openEditor(initial, ext, func(text string, err error) tea.Cmd {
+	return m.openEditor(d.key, initial, ext, func(text string, err error) tea.Cmd {
 		switch {
 		case err != nil:
 			m.say("The editor closed with an error; the body is unchanged")
@@ -1421,14 +1076,26 @@ func (m *Model) editBody(d *draft) tea.Cmd {
 		case text == d.request.Body:
 			m.say("No changes to the body")
 		default:
+			old := d.request.Body
 			d.request.Body = text
+			d.bodyDiff = nil
 			switch {
 			case d.request.BodyType == "json" && !json.Valid([]byte(text)):
 				m.fail(fmt.Errorf("the body is not valid JSON yet; press %s to fix it before sending", m.keyName(actBody)))
 			case example && text == initial:
 				m.ok("Body set from the contract example")
 			default:
-				m.ok("Body updated")
+				// A body started from the example shows what changed in it.
+				base := old
+				if example {
+					base = initial
+				}
+				if base == "" {
+					m.ok("Body updated")
+					break
+				}
+				d.bodyDiff = diffLines(prettyBody(base), prettyBody(text))
+				m.ok("Body updated · " + bodyChange(d.bodyDiff))
 			}
 		}
 		return nil

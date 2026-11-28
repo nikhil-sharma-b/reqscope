@@ -17,6 +17,9 @@ type GuidedField struct {
 	Required    bool   `json:"required"`
 	Description string `json:"description"`
 	Suggestion  any    `json:"suggestion,omitempty"`
+	// Schema is the input's schema as the contract wrote it, for hints such
+	// as its type, limits and default; references are left unresolved.
+	Schema map[string]any `json:"-"`
 }
 
 func contractParameters(ep Endpoint) []map[string]any {
@@ -82,7 +85,11 @@ func EndpointDraft(ep Endpoint) (RequestDraft, []GuidedField) {
 				in = "file"
 			}
 		}
-		fields = append(fields, GuidedField{name, in, required || in == "path", description, example})
+		schema := object(p["schema"])
+		if schema == nil {
+			schema = p
+		}
+		fields = append(fields, GuidedField{name, in, required || in == "path", description, example, schema})
 	}
 	rb := object(ep.Operation["requestBody"])
 	if rb != nil {
@@ -103,7 +110,8 @@ func EndpointDraft(ep Endpoint) (RequestDraft, []GuidedField) {
 				}
 				fields = append(fields, guidedFormFields(object(object(content[d.ContentType])["schema"]))...)
 			} else {
-				fields = append(fields, GuidedField{"body", "body", required, description, mediaSample(object(content[d.ContentType]), SchemaSample)})
+				media := object(content[d.ContentType])
+				fields = append(fields, GuidedField{"body", "body", required, description, mediaSample(media, SchemaSample), object(media["schema"])})
 			}
 		}
 	}
@@ -387,7 +395,7 @@ func guidedFormFields(schema map[string]any) []GuidedField {
 			in = "file"
 		}
 		description, _ := p["description"].(string)
-		fields = append(fields, GuidedField{name, in, required[name], description, p["example"]})
+		fields = append(fields, GuidedField{name, in, required[name], description, p["example"], p})
 	}
 	return fields
 }

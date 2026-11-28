@@ -136,7 +136,7 @@ func TestEmptyBodyStartsFromTheContractExample(t *testing.T) {
 	}
 	m := newModel(t, root)
 	press(m, "enter")
-	wantScreen(t, m, "JSON  empty  required  press b to use the example")
+	wantScreen(t, m, "body             required  enter starts from the contract example")
 	editorScript(t, `exit 0`)
 	runEditor(t, m, send(m, "b"))
 	wantScreen(t, m, "Body set from the contract example", `"name": "Rex"`)

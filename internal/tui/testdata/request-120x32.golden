@@ -1,25 +1,25 @@
  Petstore  1 Endpoints  2 History  3 Scenarios                       sends to ● staging https://staging.petstore.dev/v2
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- ‹ Endpoints  PUT /pets/{petId}                                                                                         
+ PUT     https://staging.petstore.dev/v2/pets/{petId}                                                           unsaved 
+         from the contract for PUT /pets/{petId}                                                                        
+                                                                                                                        
 ╭─ Request  tab › Response ──────────────────────────────────╮╭─ Response ─────────────────────────────────────────────╮
-│ ▌PUT     /pets/{petId}                                     ││                                                        │
-│   https://staging.petstore.dev/v2/pets/{petId}             ││ Nothing sent yet.                                      │
 │                                                            ││                                                        │
-│ Path ───────────────────────────────────────────────────── ││ s send this request                                    │
-│   petId   required                                         ││                                                        │
+│  Path                                                      ││ Fill petId to send.                                    │
+│ ▌petId            required                                 ││                                                        │
 │                                                            ││                                                        │
-│ Query ──────────────────────────────────────────────────── ││                                                        │
-│   limit   e.g. 20                                          ││                                                        │
-│   + add                                                    ││                                                        │
+│  Optional, not sent                                        ││                                                        │
+│  limit            20  (example)                            ││                                                        │
 │                                                            ││                                                        │
-│ Headers ────────────────────────────────────────────────── ││                                                        │
-│   + add                                                    ││                                                        │
+│  Enter on an optional row adds it.                         ││                                                        │
 │                                                            ││                                                        │
-│ Body ───────────────────────────────────────────────────── ││                                                        │
-│   raw  empty                                               ││                                                        │
 │                                                            ││                                                        │
-│ Variables ──────────────────────────────────────────────── ││                                                        │
-│   + add                                                    ││                                                        │
+│                                                            ││                                                        │
+│                                                            ││                                                        │
+│                                                            ││                                                        │
+│                                                            ││                                                        │
+│                                                            ││                                                        │
+│                                                            ││                                                        │
 │                                                            ││                                                        │
 │                                                            ││                                                        │
 │                                                            ││                                                        │
@@ -29,4 +29,4 @@
 │                                                            ││                                                        │
 │                                                            ││                                                        │
 ╰────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
- s send   enter edit   e environment   ? all keys                                                                       
+ s send   enter edit field   tab response   esc back   ? all keys                           ▲ 1 required field is empty 

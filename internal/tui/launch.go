@@ -529,32 +529,13 @@ func (m *Model) conflictProblem(dir string, c *project.SaveConflict, differentFo
 // lineDiff lists the lines removed from a (−) and added in b (+), at most
 // limit of them.
 func lineDiff(a, b string, limit int) []string {
-	x, y := strings.Split(strings.TrimRight(a, "\n"), "\n"), strings.Split(strings.TrimRight(b, "\n"), "\n")
-	lcs := make([][]int, len(x)+1)
-	for i := range lcs {
-		lcs[i] = make([]int, len(y)+1)
-	}
-	for i := len(x) - 1; i >= 0; i-- {
-		for j := len(y) - 1; j >= 0; j-- {
-			if x[i] == y[j] {
-				lcs[i][j] = lcs[i+1][j+1] + 1
-			} else {
-				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
-			}
-		}
-	}
 	var out []string
-	i, j := 0, 0
-	for i < len(x) || j < len(y) {
-		switch {
-		case i < len(x) && j < len(y) && x[i] == y[j]:
-			i, j = i+1, j+1
-		case i < len(x) && (j == len(y) || lcs[i+1][j] >= lcs[i][j+1]):
-			out = append(out, badStyle.Render("- "+x[i]))
-			i++
-		default:
-			out = append(out, okStyle.Render("+ "+y[j]))
-			j++
+	for _, l := range diffLines(a, b) {
+		switch l.op {
+		case '-':
+			out = append(out, badStyle.Render("- "+l.text))
+		case '+':
+			out = append(out, okStyle.Render("+ "+l.text))
 		}
 	}
 	if len(out) > limit {
@@ -598,7 +579,7 @@ func (m *Model) brokenManifest(dir, message string, retry func(*Model) tea.Cmd, 
 	}
 	p.options = []choiceOption{
 		{label: "Open reqscope.yaml in your editor", run: func(m *Model) tea.Cmd {
-			return m.openEditor(text, ".yaml", func(edited string, err error) tea.Cmd {
+			return m.openEditor("", text, ".yaml", func(edited string, err error) tea.Cmd {
 				if err != nil {
 					m.say("The editor closed with an error; nothing changed")
 					return nil

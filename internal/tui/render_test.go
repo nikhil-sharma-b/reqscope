@@ -186,7 +186,7 @@ func TestFormEditsBuildTheDraft(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	dest, ok := m.destination(d)
-	if !ok || dest != "https://staging.petstore.dev/v2/pets/7/v2/{owner}" {
+	if !ok || dest != "https://staging.petstore.dev/v2/pets/7/v2/{owner}?flag=&q=two" {
 		t.Fatalf("%q %v", dest, ok)
 	}
 	m.req = d

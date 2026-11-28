@@ -76,6 +76,10 @@ const (
 type busy struct {
 	label  string
 	cancel context.CancelFunc
+	// started is set for a request, whose elapsed time the hint bar shows;
+	// cancelled once esc has asked it to stop.
+	started   time.Time
+	cancelled bool
 }
 
 // applyMsg carries work finished off the UI goroutine back to the model.
@@ -136,6 +140,10 @@ type Model struct {
 	ticking   atomic.Bool
 
 	editorDone func(text string, err error) tea.Cmd
+	// editorSeq numbers editor runs so a late answer from one the person
+	// stopped waiting for is dropped; editorWait is one in its own window.
+	editorSeq  int
+	editorWait *editorWait
 
 	scenarioEvents    chan tea.Msg
 	scenarioApprovals chan scenarioApproval
@@ -254,7 +262,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	model, cmd := m.update(msg)
-	m.ticking.Store(m.busy != nil || !m.flash.expires.IsZero())
+	m.ticking.Store(m.busy != nil || m.editorWait != nil || !m.flash.expires.IsZero())
 	return model, cmd
 }
 
@@ -296,11 +304,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case exchangeMsg:
 		return m, m.finishSend(msg)
 	case editorFinishedMsg:
-		done := m.editorDone
-		m.editorDone = nil
-		if done != nil {
-			return m, done(msg.text, msg.err)
-		}
+		return m, m.editorFinished(msg)
 	case scenarioPromptMsg:
 		return m, m.confirmScenarioSend(msg.request)
 	case scenarioFinishedMsg:
@@ -351,6 +355,14 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.modal != nil {
 		return m.modal.update(m, msg)
+	}
+	if m.editorWait != nil {
+		if key == "esc" {
+			m.stopWaiting()
+		} else {
+			m.say("Waiting for your editor. Press esc to stop waiting.")
+		}
+		return nil
 	}
 	if m.launch != nil {
 		return m.launch.key(m, msg)
@@ -519,6 +531,7 @@ func (m *Model) cancelBusy() tea.Cmd {
 		return nil
 	}
 	m.busy.cancel()
+	m.busy.cancelled = true
 	m.say("Cancelling…")
 	if m.scenarioPaused {
 		m.scenarioPaused = false
@@ -937,14 +950,28 @@ func (m *Model) message() string {
 		}
 		return infoStyle.Render("ℹ " + text)
 	}
+	spinner := accent.Render(spinnerFrames[m.spinFrame%len(spinnerFrames)])
+	if w := m.editorWait; w != nil {
+		if w.key != "" {
+			return spinner + " Editing body in $EDITOR…"
+		}
+		return spinner + " Editing in $EDITOR…"
+	}
 	if m.busy != nil {
-		s := accent.Render(spinnerFrames[m.spinFrame%len(spinnerFrames)]) + " " + m.busy.label
+		s := spinner + " " + m.busy.label
+		if !m.busy.started.IsZero() {
+			s = infoStyle.Render("ℹ ") + s + " " + fmt.Sprintf("%.1f s", m.clock().Sub(m.busy.started).Seconds())
+			if m.screen == requestScreen {
+				// The hint bar there already says esc cancels.
+				return s
+			}
+		}
 		if m.busy.cancel != nil {
 			s += quiet.Render(" esc to cancel")
 		}
 		return s
 	}
-	return ""
+	return m.requestStanding()
 }
 
 // footerHints are the hints for what has focus, at most three before ?, the
@@ -952,6 +979,9 @@ func (m *Model) message() string {
 func (m *Model) footerHints() []string {
 	if m.context() == "contract" {
 		return m.contractHints()
+	}
+	if m.screen == requestScreen && m.req != nil {
+		return m.requestHints()
 	}
 	if m.screen == browseScreen {
 		if hints := m.browseHints(); hints != nil {

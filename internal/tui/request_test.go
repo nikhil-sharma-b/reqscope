@@ -133,10 +133,10 @@ func TestRunningRequestCanBeCancelled(t *testing.T) {
 	done := make(chan any, 1)
 	go func() { done <- transport() }()
 	<-started
-	wantScreen(t, m, "Sending GET request", "esc to cancel")
+	wantScreen(t, m, "Response · sending", "esc cancel")
 	press(m, "esc")
 	m.Update(<-done)
-	wantScreen(t, m, "request cancelled")
+	wantScreen(t, m, "Response · cancelled", "Cancelled")
 }
 
 func TestUploadReferenceMatchesTheCLI(t *testing.T) {
@@ -158,7 +158,7 @@ func TestUploadReferenceMatchesTheCLI(t *testing.T) {
 	wantScreen(t, m, "Choose a file", "a-upload.bin")
 	moveTo(t, m, "a-upload.bin")
 	press(m, "enter")
-	wantScreen(t, m, "Attached a-upload.bin", "file    @a-upload.bin")
+	wantScreen(t, m, "Attached a-upload.bin", "file             @a-upload.bin")
 	press(m, "s")
 	d.Form = append(d.Form, project.FormField{Name: "file", File: path})
 	b, _ := json.Marshal(d)
@@ -190,8 +190,7 @@ func TestFormBuildsTheRequestAndSavesIt(t *testing.T) {
 	press(m, "enter", "a")
 	typeText(m, "q=two")
 	press(m, "enter")
-	wantScreen(t, m, "https://api.example.test/v1/items/42")
-	rejectScreen(t, m, "q=one")
+	wantScreen(t, m, "https://api.example.test/v1/items/42?q=one&q=two", "Query  ?name=value in the URL")
 	press(m, "m", "m")
 	wantScreen(t, m, "PUT")
 	press(m, "ctrl+s")
@@ -217,7 +216,7 @@ func TestSavedRequestEditsAreProtectedUntilSaved(t *testing.T) {
 	press(m, "enter", "enter", "ctrl+u")
 	typeText(m, "/edited")
 	press(m, "enter")
-	wantScreen(t, m, "Items  edited")
+	wantScreen(t, m, "edited · Items")
 	// Drafts outlive leaving the screen.
 	press(m, "esc")
 	wantScreen(t, m, "edited")
@@ -284,12 +283,12 @@ func TestOpeningAnotherEndpointKeepsEachDraft(t *testing.T) {
 	}
 	m := newModel(t, root)
 	press(m, "enter")
-	wantScreen(t, m, "GET /first", "limit", "e.g. 5")
+	wantScreen(t, m, "GET /first", "limit", "5  (example)")
 	moveTo(t, m, "limit")
 	press(m, "enter")
-	// The suggestion is offered as the starting value.
-	wantScreen(t, m, "5")
-	press(m, "ctrl+u")
+	// The suggestion is the value it is added with.
+	wantScreen(t, m, "limit added to the query")
+	press(m, "enter", "ctrl+u")
 	typeText(m, "9")
 	press(m, "enter", "esc", "j", "enter")
 	wantScreen(t, m, "GET /second")

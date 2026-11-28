@@ -1,24 +1,24 @@
  Petstore  1 Endpoints  2  3          ● staging https://staging.petstore.dev/v2
 ────────────────────────────────────────────────────────────────────────────────
- ‹ Endpoints  PUT /pets/{petId}                                                 
+ PUT     https://staging.petstore.dev/v2/pets/{petId}                   unsaved 
+         from the contract for PUT /pets/{petId}                                
+                                                                                
 ╭─ Request  tab › Response ────────────────────────────────────────────────────╮
-│ ▌PUT     /pets/{petId}                                                       │
-│   https://staging.petstore.dev/v2/pets/{petId}                               │
 │                                                                              │
-│ Path ─────────────────────────────────────────────────────────────────────── │
-│   petId   required                                                           │
+│  Path                                                                        │
+│ ▌petId            required                                                   │
 │                                                                              │
-│ Query ────────────────────────────────────────────────────────────────────── │
-│   limit   e.g. 20                                                            │
-│   + add                                                                      │
+│  Optional, not sent                                                          │
+│  limit            20  (example)                                              │
 │                                                                              │
-│ Headers ──────────────────────────────────────────────────────────────────── │
-│   + add                                                                      │
+│  Enter on an optional row adds it.                                           │
 │                                                                              │
-│ Body ─────────────────────────────────────────────────────────────────────── │
-│   raw  empty                                                                 │
 │                                                                              │
-│ Variables ────────────────────────────────────────────────────────────────── │
-│   + add                                                                      │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- s send   enter edit   e environment   ? all keys                               
+ s send   enter edit field   ? all keys             ▲ 1 required field is empty 
