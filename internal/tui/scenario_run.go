@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -134,7 +135,7 @@ func (m *Model) approveLogins(s project.ScenarioResource, then func(m *Model) te
 		return
 	}
 	env := m.envName(review.Access.EnvironmentID)
-	var lines, numbers []string
+	var lines, numbers, hosts []string
 	for i, step := range review.Scenario.Steps {
 		if len(step.SecretExtracts) == 0 {
 			continue
@@ -146,16 +147,16 @@ func (m *Model) approveLogins(s project.ScenarioResource, then func(m *Model) te
 			method, path := m.caseRoute(c.Request)
 			summary += " · " + method + " " + path + " · " + c.Name
 		}
-		lines = append(lines, quiet.Render(summary))
+		lines = append(lines, quiet.Render(summary), "")
 		for _, name := range sortedKeys(step.SecretExtracts) {
 			x := step.SecretExtracts[name]
-			lines = append(lines, "  "+name+quiet.Render(" from ")+x.Pointer)
+			lines = append(lines, quiet.Render("Credential   ")+"••••••••", quiet.Render("             "+name+" from the login response at "+x.Pointer))
 			for _, dest := range x.Destinations {
-				field := dest.Field
-				if field == "" {
-					field = "body"
+				lines = append(lines, quiet.Render("Destination  ")+dest.Destination)
+				if u, err := url.Parse(dest.Destination); err == nil && u.Host != "" && !slices.Contains(hosts, u.Host) {
+					h := u.Host
+					hosts = append(hosts, h)
 				}
-				lines = append(lines, quiet.Render("    → ")+dest.Kind+" in "+dest.In+" "+field, quiet.Render("      at ")+dest.Destination)
 			}
 		}
 		lines = append(lines, "")
@@ -165,7 +166,7 @@ func (m *Model) approveLogins(s project.ScenarioResource, then func(m *Model) te
 		which = "Steps " + strings.Join(numbers, ", ")
 	}
 	lines = append(lines, warnStyle.Render("▲ ")+bold.Render(which+" log"+plural(len(numbers), "s", "")+" in to "+env),
-		"It passes protected values from the login response on to the destinations above. Nothing is sent until you choose.")
+		"It sends the protected value from the login response to "+strings.Join(hosts, ", ")+". Nothing is sent until you choose.")
 	m.modal = (&choiceModal{title: s.Name, lines: lines, options: []choiceOption{
 		{label: "Cancel, don't approve"},
 		{label: "Approve " + strings.ToLower(which[:1]) + which[1:] + " for this scenario", description: "asked again if the step changes", run: func(m *Model) tea.Cmd {

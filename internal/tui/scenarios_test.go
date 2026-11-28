@@ -233,7 +233,7 @@ func TestScenarioLoginApprovalForTheCLI(t *testing.T) {
 	}
 	press(m, "3")
 	approve()
-	wantScreen(t, m, "Step 1 logs in to staging", "/custom", server.URL+"/me", "Authorization", "Nothing is sent until you choose")
+	wantScreen(t, m, "Step 1 logs in to staging", "Step 1 · GET /login · Case", "Credential", "••••••••", "/custom", "Destination", server.URL+"/me", strings.TrimPrefix(server.URL, "http://")+". Nothing is sent", "until you choose")
 	if !selected(m, "Cancel, don't approve") {
 		t.Fatal("cancel is not selected first")
 	}
