@@ -703,6 +703,37 @@ func (c *Credentials) sanitizeExchange(result *Exchange, used []localCredential)
 		}
 	}
 	result.Destination = c.Sanitize(result.Destination)
+	c.sanitizeContract(result.Contract, used)
+}
+
+// sanitizeContract keeps credentials out of contract mismatches: values in
+// sensitive fields are reduced to their type, and known secrets are redacted.
+func (c *Credentials) sanitizeContract(r *ContractResult, used []localCredential) {
+	if r == nil {
+		return
+	}
+	for i := range r.Checks {
+		for j := range r.Checks[i].Mismatches {
+			m := &r.Checks[i].Mismatches[j]
+			name := m.Field[strings.LastIndexByte(m.Field, '.')+1:]
+			if k := strings.IndexByte(name, '['); k >= 0 {
+				name = name[:k]
+			}
+			sensitive := sensitivePosition(name)
+			for _, item := range used {
+				if item.Field != "" && strings.EqualFold(name, item.Field) {
+					sensitive = true
+				}
+			}
+			if sensitive && m.hidden != "" {
+				m.Actual = m.hidden
+			}
+			m.Field, m.Expected, m.Actual = c.Sanitize(m.Field), c.Sanitize(m.Expected), c.Sanitize(m.Actual)
+		}
+	}
+	for i := range r.NotValidated {
+		r.NotValidated[i].Rule = c.Sanitize(r.NotValidated[i].Rule)
+	}
 }
 func redactResponseField(body, field string) string {
 	var v any

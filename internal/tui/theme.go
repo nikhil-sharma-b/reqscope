@@ -169,9 +169,11 @@ func statusBadge(code int, text string) string {
 	case code >= 400:
 		return warnBadge.Render("✕ " + text)
 	case code >= 300:
-		return infoBadge.Render("✓ " + text)
+		return infoBadge.Render("→ " + text)
 	case code >= 200:
 		return okBadge.Render("✓ " + text)
+	case code >= 100:
+		return infoBadge.Render("· " + text)
 	}
 	return badBadge.Render("✕ " + text)
 }
@@ -271,10 +273,12 @@ type pane struct {
 	// count follows the title, muted: how many rows the pane holds.
 	count string
 	// other is "tab › Preview": shown only while the pane is focused.
-	other   string
-	lines   []string
-	scroll  scrollInfo
-	focused bool
+	other  string
+	lines  []string
+	scroll scrollInfo
+	// rangeInTitle is set when the title already says which lines show.
+	rangeInTitle bool
+	focused      bool
 }
 
 // scrollInfo is where a scrolled pane is: its first visible line, how many
@@ -333,6 +337,9 @@ func drawPane(p pane, width, height int) []string {
 	top := edge.Render("╭─ ") + title + " "
 	used := 4 + ansi.StringWidth(title)
 	note := p.scroll.note()
+	if p.rangeInTitle {
+		note = ""
+	}
 	if note != "" && used+ansi.StringWidth(note)+4 <= inner+1 {
 		fill := inner - used - ansi.StringWidth(note) - 2
 		top += edge.Render(strings.Repeat("─", fill)) + " " + note + " " + edge.Render("─╮")

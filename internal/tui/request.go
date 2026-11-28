@@ -37,11 +37,13 @@ type draft struct {
 	editKey string
 
 	exchange *project.Exchange
-	body     []string
-	scroll   int
-	find     *textInput
-	finding  bool
-	headers  bool
+	view     responseBody
+	// sendErr is why the last send got no response, when no cause was named.
+	sendErr string
+	scroll  int
+	find    *textInput
+	finding bool
+	headers bool
 
 	// conflict is the version on disk when it changed under unsaved edits.
 	conflict *project.CaseResource
@@ -90,7 +92,7 @@ func (d *draft) dirty() bool {
 
 func (d *draft) setExchange(ex project.Exchange) {
 	d.exchange = &ex
-	d.body = bodyLines(ex)
+	d.view = describeBody(ex)
 	d.scroll = 0
 }
 
@@ -854,7 +856,7 @@ func (m *Model) startSend(key string, request project.RequestDraft, confirmation
 	}
 	root, env, creds := m.root, m.data.activeEnv, m.credentials
 	return func() tea.Msg {
-		result, err := project.Send(ctx, root, env, request, project.SendOptions{CaseID: caseID, Draft: draftInputs, Validation: validation, Interactive: true, Confirmation: confirmation, Credentials: creds})
+		result, err := project.Send(ctx, root, env, request, project.SendOptions{CaseID: caseID, Draft: draftInputs, Validation: validation, Interactive: true, Confirmation: confirmation, Credentials: creds, NoRedirects: true})
 		result.CaseID, result.Draft = caseID, draftInputs
 		return exchangeMsg{key, result, err, cancel}
 	}
@@ -870,33 +872,41 @@ func (m *Model) finishSend(msg exchangeMsg) tea.Cmd {
 		d.sending = false
 		if cancelled {
 			// Nothing came back, so there is no response to show.
-			d.exchange, d.body, d.cancelled = nil, nil, max(m.clock().Sub(d.sendStart), time.Millisecond)
+			d.exchange, d.view, d.cancelled = nil, responseBody{}, max(m.clock().Sub(d.sendStart), time.Millisecond)
 			m.warn("Cancelled")
 			return nil
 		}
 	}
 	if d != nil && (msg.result.RunID != "" || msg.result.Status != 0) {
 		d.setExchange(msg.result)
+		d.sendErr = ""
+		if msg.result.Status == 0 && msg.result.Failure == nil && msg.err != nil {
+			d.sendErr = sentence(m.credentials.Sanitize(msg.err.Error())) + "."
+		}
 	}
 	ex := msg.result
 	if ex.Status == 0 {
-		m.fail(msg.err)
+		if text := failureFlash(ex.Failure); text != "" {
+			m.setFlash(text, flashErr)
+		} else {
+			m.fail(msg.err)
+		}
 		return nil
 	}
-	text := fmt.Sprintf("%d in %d ms", ex.Status, ex.DurationMS)
 	failed := 0
 	for _, c := range ex.Checks {
 		if c.Outcome == "failed" {
 			failed++
 		}
 	}
+	text, kind := responseFlash(ex, d != nil && d.view.cut)
 	switch {
 	case failed > 0:
 		m.fail(fmt.Errorf("%s, %d check%s failed", text, failed, plural(failed, "", "s")))
-	case msg.err != nil:
+	case msg.err != nil && kind != flashErr:
 		m.fail(fmt.Errorf("%s: %w", text, msg.err))
 	default:
-		m.ok(text)
+		m.setFlash(text, kind)
 	}
 	return nil
 }
@@ -932,7 +942,7 @@ func (m *Model) save(d *draft, asNew bool) tea.Cmd {
 				m.sync()
 				nd := newDraft("case:"+saved.ID, saved.Request)
 				m.loadCase(nd, saved)
-				nd.exchange, nd.body = d.exchange, d.body
+				nd.exchange, nd.view, nd.sendErr = d.exchange, d.view, d.sendErr
 				m.drafts[nd.key] = nd
 				m.show(nd)
 				m.ok("Saved “" + name + "”")

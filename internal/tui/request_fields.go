@@ -823,7 +823,7 @@ func (m *Model) requestView(width, height int) []string {
 	}
 	response := func(w int, focused bool) []string {
 		body, scroll := m.responseLines(d, w-4, height-2)
-		return drawPane(pane{title: "Response" + m.responseState(d), other: m.otherPane("Request"), lines: body, scroll: scroll, focused: focused}, w, height)
+		return drawPane(pane{title: "Response" + m.responseState(d, scroll), other: m.otherPane("Request"), lines: body, scroll: scroll, rangeInTitle: true, focused: focused}, w, height)
 	}
 	if width >= splitWidth {
 		left := width * 52 / 100
@@ -833,19 +833,6 @@ func (m *Model) requestView(width, height int) []string {
 		return append(lines, response(width, true)...)
 	}
 	return append(lines, form(width, true)...)
-}
-
-// responseState follows the response pane's title.
-func (m *Model) responseState(d *draft) string {
-	switch {
-	case d.sending:
-		return " · sending"
-	case d.cancelled > 0:
-		return " · cancelled"
-	case d.exchange != nil && d.headers:
-		return " · headers"
-	}
-	return ""
 }
 
 // filledPath is the request's path with the path inputs typed so far.
@@ -861,119 +848,10 @@ func (m *Model) filledPath(d *draft) string {
 	})
 }
 
-// responseLines is the response pane as it fits, and the scroll position of
-// its body for the frame.
-func (m *Model) responseLines(d *draft, width, height int) ([]string, scrollInfo) {
-	lines := []string{""}
-	envName := ""
-	if e, ok := m.envByID(m.data.activeEnv); ok {
-		envName = e.Name
-	}
-	switch {
-	case m.editorWait != nil && m.editorWait.key == d.key:
-		return append(lines, "Waiting for your editor.", quiet.Render("Save and close the file to come back."), "", quiet.Render("Esc stops waiting and keeps the old body.")), scrollInfo{}
-	case d.sending:
-		method, _ := m.caseRoute(d.request)
-		return append(lines, clip("Sending "+method+" "+m.filledPath(d)+" to "+envName+"…", width), "", quiet.Render("Esc cancels. Nothing is retried.")), scrollInfo{}
-	case d.cancelled > 0:
-		return append(lines, fmt.Sprintf("Cancelled after %.1f s. No response was received.", d.cancelled.Seconds()), "",
-			quiet.Render("The server may still have handled it."), "Press "+m.keyName(actSend)+" to send again."), scrollInfo{}
-	case d.exchange == nil && m.busy != nil:
-		return append(lines, quiet.Render("Preparing the request…")), scrollInfo{}
-	case d.exchange == nil:
-		if missing := m.requiredMissing(d); len(missing) > 0 {
-			return append(lines, warnStyle.Render(clip("Fill "+listNames(missing)+" to send.", width))), scrollInfo{}
-		}
-		if envName == "" {
-			return append(lines, "Press "+m.keyName(actSend)+" to choose where to send it."), scrollInfo{}
-		}
-		return append(lines, "Press "+m.keyName(actSend)+" to send to "+envName+"."), scrollInfo{}
-	}
-	ex := d.exchange
-	head := lines
-	if ex.Status != 0 {
-		meta := fmt.Sprintf("%d ms · ", ex.DurationMS)
-		if ex.Body == "" && !ex.Binary && !ex.BodyWithheld {
-			meta += "empty body"
-		} else {
-			meta += humanBytes(ex.RetainedBytes)
-			if ct := headerValue(ex.Headers, "Content-Type"); ct != "" {
-				meta += " · " + strings.TrimSpace(strings.SplitN(ct, ";", 2)[0])
-			}
-		}
-		head = append(head, statusBadge(ex.Status, statusText(ex.Status))+"   "+quiet.Render(clip(meta, max(0, width-20))))
-	} else {
-		head = append(head, badBadge.Render("no response"))
-	}
-	if d.find != nil {
-		q := d.find.String()
-		head = append(head, accent.Render("/ ")+d.find.view(width-20, d.finding)+"  "+quiet.Render(fmt.Sprintf("%d line%s", d.findHits(q), plural(d.findHits(q), "", "s"))))
-	}
-	if ex.CaseID != "" && !ex.Draft {
-		head = append(head, quiet.Render("Sent as saved"))
-	} else if ex.CaseID != "" {
-		head = append(head, warnStyle.Render("Sent with unsaved edits"))
-	}
-	for _, c := range ex.Checks {
-		mark, style := "✓", okStyle
-		switch c.Outcome {
-		case "failed":
-			mark, style = "✕", badStyle
-		case "passed":
-		default:
-			mark, style = "•", quiet
-		}
-		text := c.Kind + " " + c.Outcome
-		if c.Message != "" {
-			text += "  " + c.Message
-		}
-		head = append(head, style.Render(mark+" ")+clip(text, width-2))
-	}
-	head = append(head, "")
-	var body []string
-	switch {
-	case d.headers:
-		for _, name := range sortedKeys(ex.Headers) {
-			for _, v := range ex.Headers[name] {
-				body = append(body, clip(pad(strings.ToLower(name), fieldLabel)+" "+v, width))
-			}
-		}
-		body = append(body, "", quiet.Render(sentence(m.keyName(actHeaders))+" shows the body again."))
-	case ex.BodyWithheld:
-		head = append(head, warnStyle.Render("Body withheld: it held authentication data that could not be safely redacted."))
-	case ex.Binary:
-		head = append(head, quiet.Render("Binary body; nothing to show or copy."))
-	case len(d.body) == 0:
-		head = append(head, quiet.Render("Empty body"))
-	default:
-		body = d.body
-		if d.find != nil {
-			q := strings.ToLower(d.find.String())
-			var hits []string
-			for _, line := range body {
-				if q == "" || strings.Contains(strings.ToLower(line), q) {
-					hits = append(hits, line)
-				}
-			}
-			body = hits
-		}
-		if ex.Truncated {
-			body = append(append([]string(nil), body...), "", warnStyle.Render("Truncated: the rest of the body was not kept, so checks on it are incomplete."))
-		}
-	}
-	room := max(1, height-len(head))
-	d.scroll = max(0, min(d.scroll, len(body)-room))
-	out := head
-	for i := d.scroll; i < len(body) && len(out) < height; i++ {
-		out = append(out, clip(jsonLine(body[i]), width))
-	}
-	return out, scrollInfo{d.scroll, room, len(body)}
-}
-
 func (d *draft) findHits(q string) int {
 	q = strings.ToLower(q)
 	n := 0
-	for _, line := range d.body {
+	for _, line := range d.view.lines {
 		if q == "" || strings.Contains(strings.ToLower(line), q) {
 			n++
 		}
@@ -1008,7 +886,7 @@ func (m *Model) requestHints() []string {
 		return []string{h("enter", "done", hintPrimary), h(back, "clear find", hintPlain)}
 	case d.sending && m.busy != nil:
 		return []string{h(back, "cancel", hintPrimary)}
-	case m.respFocus && d.cancelled > 0:
+	case m.respFocus && (d.cancelled > 0 || d.exchange != nil && d.exchange.Status == 0):
 		return []string{h(m.keyName(actSend), "send again", send), h(focus, "request", hintPlain), h(back, "back", hintPlain)}
 	case m.respFocus && d.exchange != nil:
 		other := "headers"
