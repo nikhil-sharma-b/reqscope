@@ -288,7 +288,7 @@ func (m *Model) awaitScenario() tea.Cmd {
 func (m *Model) confirmScenarioSend(p project.PreparedRequest) tea.Cmd {
 	approvals := m.scenarioApprovals
 	m.scenarioPaused = true
-	m.modal = &confirmModal{title: "Send to production?", yes: "send", danger: true, private: true,
+	m.modal = &confirmModal{title: "Send to production?", yes: "send", danger: true,
 		lines: []string{methodStyle(p.Method).Render(p.Method) + "  " + p.URL, "", quiet.Render("The scenario is paused before this step. Cancelling stops the remaining steps.")},
 		onYes: func(m *Model) tea.Cmd {
 			m.scenarioPaused = false

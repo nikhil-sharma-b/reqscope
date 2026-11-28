@@ -294,9 +294,9 @@ func (m *Model) afterResponse(d *draft, ex project.Exchange) {
 		open.tag = " — its origin needs approval"
 	}
 	m.openGate(&gate{key: d.key, modal: (&choiceModal{
-		title:   fmt.Sprintf("Redirect stopped: %d to another origin", ex.Status),
-		lines:   []string{"Final destination:", bold.Render(target), "", "Reqscope never follows a redirect to another origin. To call it, start a new request with the raw URL."},
-		options: []choiceOption{{label: "Stay on this response"}, open},
+		title:    fmt.Sprintf("Redirect stopped: %d to another origin", ex.Status),
+		lines:    []string{"Final destination:", bold.Render(target), "", "Reqscope never follows a redirect to another origin. To call it, start a new request with the raw URL."},
+		options:  []choiceOption{{label: "Stay on this response"}, open},
 		escLabel: "back",
 	}).open()})
 }

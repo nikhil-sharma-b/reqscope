@@ -1139,9 +1139,6 @@ func (m *Model) overlay(base []string, width, height int) []string {
 	boxWidth := ansi.StringWidth(box[0])
 	x := max(0, (width-boxWidth)/2)
 	y := max(0, (height-len(box))/2)
-	if p, ok := m.modal.(interface{ hidesScreen() bool }); ok && p.hidesScreen() {
-		base = block(nil, width, len(base))
-	}
 	out := make([]string, len(base))
 	for i, line := range base {
 		plain := ansi.Strip(line)

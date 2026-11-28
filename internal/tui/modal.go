@@ -59,9 +59,6 @@ func (m *Model) modalBox(width, height int) []string {
 // Deleting and granting take y; previews of an import or change take Enter
 // too, since Enter is how the person got there.
 type confirmModal struct {
-	// private hides the screen behind the box, for confirmations whose
-	// sanitized summary is the only thing that should be on show.
-	private bool
 	title   string
 	lines   []string
 	yes     string
@@ -81,7 +78,6 @@ type extraKey struct {
 }
 
 func (c *confirmModal) preferredWidth() int { return 76 }
-func (c *confirmModal) hidesScreen() bool    { return c.private }
 
 func (c *confirmModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
