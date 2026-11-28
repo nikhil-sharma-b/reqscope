@@ -174,7 +174,8 @@ func (m *Model) responseLines(d *draft, width, height int) ([]string, scrollInfo
 			meta += " · " + media
 		}
 	}
-	head := append(lines, statusBadge(ex.Status, statusText(ex.Status))+"  "+quiet.Render(clip(meta, max(0, width-24))))
+	badge := statusBadge(ex.Status, statusText(ex.Status))
+	head := append(lines, badge+"  "+quiet.Render(clip(meta, max(0, width-ansi.StringWidth(badge)-3))))
 	if leak := ex.SecretInResponse; leak != nil {
 		head = append(head, badStyle.Render(clip("✕ Kept out of History: it held the secret "+leak.Name+", masked here.", width)))
 	}

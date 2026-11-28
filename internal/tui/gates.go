@@ -206,7 +206,7 @@ func (m *Model) confirmProduction(d *draft, request project.RequestDraft, p proj
 	switch strings.ToUpper(p.Method) {
 	case "GET", "HEAD", "OPTIONS":
 		m.openGate(&gate{key: d.key, notSent: "Not sent. Waiting for your answer.", modal: &confirmModal{
-			title: "Send this request to " + env + "?", yes: "send to " + env, danger: true, private: true,
+			title: "Send this request to " + env + "?", yes: "send to " + env, danger: true,
 			lines: []string{"It only reads data. Press y to send or esc to cancel.", "", methodStyle(p.Method).Render(p.Method) + "  " + p.URL},
 			onYes: send, onNo: notSent}})
 	default:
@@ -233,7 +233,6 @@ type typedNameModal struct {
 
 func (t *typedNameModal) preferredWidth() int { return 76 }
 func (t *typedNameModal) paste(text string)   { t.input.insert(text) }
-func (t *typedNameModal) hidesScreen() bool   { return true }
 
 func (t *typedNameModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {

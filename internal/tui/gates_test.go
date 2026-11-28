@@ -162,7 +162,8 @@ func TestG1ProductionReadIsConfirmedWithY(t *testing.T) {
 	press(m, "enter")
 	wantScreen(t, m, "▲ production · saved · Read pet")
 	press(m, "s")
-	wantScreen(t, m, "Send this request to production?", "It only reads data. Press y to send or esc to cancel.", "y send to production", "esc cancel")
+	wantScreen(t, m, "Send this request to production?", "It only reads data. Press y to send or esc to cancel.", "y send to production", "esc cancel",
+		"▲ PRODUCTION", "▲ production · saved · Read pet", "Not sent. Waiting for your answer.")
 	// s opened it; pressing s again never sends.
 	press(m, "s")
 	calls(t, n, 0)
@@ -182,7 +183,7 @@ func TestG5G6ProductionWriteNeedsTheEnvironmentName(t *testing.T) {
 	m := useProduction(t, root)
 	press(m, "enter", "s")
 	wantScreen(t, m, "DELETE /pets/42 changes data in production", "Type production and press enter to send. esc cancels.", "Nothing is sent until the name matches.",
-		"environment", "enter send", "esc cancel")
+		"environment", "enter send", "esc cancel", "▲ PRODUCTION", "▲ production · saved · Remove pet", "Not sent. Type the environment name.")
 	// y is just a letter here.
 	press(m, "y")
 	calls(t, n, 0)
@@ -190,7 +191,7 @@ func TestG5G6ProductionWriteNeedsTheEnvironmentName(t *testing.T) {
 	typeText(m, "prodution")
 	press(m, "enter")
 	calls(t, n, 0)
-	wantScreen(t, m, "✕ does not match production", "prodution")
+	wantScreen(t, m, "✕ does not match production", "prodution", "Not sent. The name did not match.")
 	// The text stays for correction.
 	for range "prodution" {
 		press(m, "backspace")
