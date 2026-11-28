@@ -353,7 +353,10 @@ func (m *Model) keyPress(msg tea.KeyPressMsg) tea.Cmd {
 		if m.busy != nil && m.busy.cancel != nil {
 			return m.cancelBusy()
 		}
-		return tea.Quit
+		if c, ok := m.modal.(*choiceModal); ok && c.quitting() {
+			return nil
+		}
+		return m.quit()
 	}
 	if m.modal != nil {
 		return m.modal.update(m, msg)

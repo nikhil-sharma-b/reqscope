@@ -31,10 +31,13 @@ type choiceOption struct {
 // choiceModal shows a Choice list as an overlay, with lines above the options
 // saying what is at stake.
 type choiceModal struct {
-	title   string
-	lines   []string
-	options []choiceOption
-	cursor  int
+	title       string
+	lines       []string
+	below       []string
+	options     []choiceOption
+	cursor      int
+	pos         string
+	belowScroll int
 	// back is the overlay that was open before this one, restored on close.
 	back modal
 	// quit marks the question q asks over unsaved edits, which stays
@@ -66,6 +69,7 @@ func (c *choiceModal) open() *choiceModal {
 func (c *choiceModal) quitting() bool { return c.quit }
 
 func (c *choiceModal) preferredWidth() int { return 64 }
+func (c *choiceModal) scrollNote() string  { return c.pos }
 
 // update moves with ↑↓ or j k and picks with enter; esc picks nothing.
 func (c *choiceModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
@@ -73,6 +77,10 @@ func (c *choiceModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	switch msg.String() {
+	case "pgup":
+		c.belowScroll--
+	case "pgdown":
+		c.belowScroll++
 	case "esc":
 		m.modal = c.back
 		if c.cancel != nil {
@@ -101,9 +109,26 @@ func (c *choiceModal) content(m *Model, width, height int) (string, []string, []
 	if len(body) > 0 {
 		body = append(body, "")
 	}
+	selectedRow := 0
 	for i, o := range c.options {
+		if i == c.cursor {
+			selectedRow = len(body)
+		}
 		body = append(body, o.rows(i == c.cursor, width)...)
 	}
+	var footer []string
+	var footerPos string
+	if len(c.below) > 0 {
+		for _, line := range c.below {
+			footer = append(footer, wrapStyled(line, width)...)
+		}
+		footer = scrollLines(footer, &c.belowScroll, max(1, height/2), &footerPos)
+		footer = append([]string{""}, footer...)
+	}
+	// Keep the preview in view as the selection moves through long lists.
+	listHeight := max(1, height-len(footer))
+	scroll := max(0, selectedRow-listHeight+1)
+	body = append(scrollLines(body, &scroll, listHeight, &c.pos), footer...)
 	enter, esc := c.enterLabel, c.escLabel
 	if enter == "" {
 		enter = "choose"
@@ -111,7 +136,11 @@ func (c *choiceModal) content(m *Model, width, height int) (string, []string, []
 	if esc == "" {
 		esc = "cancel"
 	}
-	return c.title, body, []string{hint("enter", enter), hint("↑↓", "move"), hint("esc", esc)}
+	hints := []string{hint("enter", enter), hint("↑↓", "move"), hint("esc", esc)}
+	if footerPos != "" {
+		hints = append(hints, hint("pg↑↓", "preview"))
+	}
+	return c.title, body, hints
 }
 
 // rows draws one option: the selected one on the selection fill, a

@@ -466,6 +466,7 @@ type formModal struct {
 	submit func(m *Model, f *formModal) (tea.Cmd, error)
 	cancel func(m *Model) tea.Cmd
 	label  string
+	extra  []extraKey
 }
 
 func (f *formModal) preferredWidth() int { return 76 }
@@ -477,6 +478,11 @@ func (f *formModal) paste(text string) {
 }
 
 func (f *formModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
+	for _, x := range f.extra {
+		if msg.String() == x.key {
+			return x.run(m)
+		}
+	}
 	field := f.fields[f.cursor]
 	switch msg.String() {
 	case "esc":
@@ -567,7 +573,7 @@ func (f *formModal) content(m *Model, width, height int) (string, []string, []st
 	if f.err != "" {
 		body = append(body, "")
 		for _, line := range wrap(f.err, width) {
-			body = append(body, badStyle.Render(line))
+			body = append(body, badStyle.Render("✕ "+line))
 		}
 	}
 	label := f.label
@@ -580,6 +586,9 @@ func (f *formModal) content(m *Model, width, height int) (string, []string, []st
 	}
 	if f.fields[f.cursor].choices != nil {
 		hints = append(hints, hint("←→", "choose"))
+	}
+	for _, x := range f.extra {
+		hints = append(hints, hint(x.key, x.label))
 	}
 	return f.title, body, append(hints, hint("esc", "cancel"))
 }

@@ -80,7 +80,9 @@ func (m *Model) requestMenu(d *draft) modal {
 		}
 		c.options = append(c.options,
 			choiceOption{label: "Save as a new request…", run: func(m *Model) tea.Cmd { m.startNaming(d); return nil }},
-			copyURL)
+			copyURL,
+			choiceOption{label: "Edit checks…", run: func(m *Model) tea.Cmd { m.showChecks(d); return nil }},
+			choiceOption{label: "Comparison rules…", run: func(m *Model) tea.Cmd { m.showRules(d); return nil }})
 		if d.dirty() {
 			c.options = append(c.options, choiceOption{label: "Discard changes", consequence: lostEdits(len(m.changes(d))), destructive: true,
 				run: func(m *Model) tea.Cmd { return m.do(actReloadCase) }})
@@ -92,22 +94,26 @@ func (m *Model) requestMenu(d *draft) modal {
 
 // savedMenu is the : menu on a saved request's row (S9).
 func (m *Model) savedMenu(c project.CaseResource) modal {
-	rules := len(c.ComparisonIgnore.JSONPointers) + len(c.ComparisonIgnore.Headers)
-	var details []string
-	if n := len(caseChecks(c.Validation)); n > 0 {
-		details = append(details, fmt.Sprintf("%d check%s", n, plural(n, "", "s")))
-	}
-	if rules > 0 {
-		details = append(details, fmt.Sprintf("%d ignored", rules))
+	current := c.Case
+	if d := m.drafts["case:"+c.ID]; d != nil {
+		current = d.workingCase()
 	}
 	do := func(id action) func(m *Model) tea.Cmd { return func(m *Model) tea.Cmd { return m.do(id) } }
 	return (&choiceModal{title: c.Name, other: searchCommands,
 		lines: []string{quiet.Render(m.routeName(c.Request)), quiet.Render(caseFile(c.ID))},
 		options: []choiceOption{
 			{label: "Run", meta: displayKey(m.keys.key(actRunCase)), run: do(actRunCase)},
-			{label: "Edit name, checks and rules…", meta: strings.Join(details, " · "), run: do(actEditCase)},
+			{label: "Edit checks…", meta: fmt.Sprint(len(caseChecks(current.Validation))), run: func(m *Model) tea.Cmd {
+				m.showChecks(m.caseDraft(c))
+				return nil
+			}},
+			{label: "Comparison rules…", meta: fmt.Sprintf("%d ignored", len(ignoredFields(current.ComparisonIgnore))), run: func(m *Model) tea.Cmd {
+				m.showRules(m.caseDraft(c))
+				return nil
+			}},
 			{label: "Duplicate", run: do(actDuplicateCase)},
 			{label: "Delete…", run: do(actDeleteCase)},
+			{label: "Edit request details…", run: do(actEditCase)},
 			allCommands(),
 		}}).open()
 }
@@ -172,7 +178,7 @@ func (m *Model) startNaming(d *draft) {
 		}
 	}
 	if d.caseRes != nil {
-		name = d.caseRes.Name
+		name = d.title()
 	}
 	d.editing, d.finding = nil, false
 	d.naming, d.nameErr, d.nameClash = newInput(freeName(m.data.cases, name, d.request), "name"), "", false
@@ -214,7 +220,8 @@ func (m *Model) saveNamed(d *draft) {
 	}
 	c := project.Case{ID: uuid.NewString(), Name: name, Request: project.CloneDraft(d.request)}
 	if d.caseRes != nil {
-		c.Validation, c.ComparisonIgnore = d.caseRes.Validation, d.caseRes.ComparisonIgnore
+		current := d.workingCase()
+		c.Validation, c.ComparisonIgnore = current.Validation, current.ComparisonIgnore
 	}
 	saved, err := project.SaveCase(m.root, c, "", false)
 	if err != nil {
@@ -369,7 +376,7 @@ func caseExtras(c project.CaseResource) string {
 	if n := len(caseChecks(c.Validation)); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d check%s", n, plural(n, "", "s")))
 	}
-	if n := len(c.ComparisonIgnore.JSONPointers) + len(c.ComparisonIgnore.Headers); n > 0 {
+	if n := len(ignoredFields(c.ComparisonIgnore)); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d comparison rule%s", n, plural(n, "", "s")))
 	}
 	return listNames(parts)
@@ -383,7 +390,7 @@ func (m *Model) askLeave(d *draft, leave func(m *Model) tea.Cmd) {
 		options: []choiceOption{
 			{label: "Keep editing"},
 			{label: "Save changes", meta: caseFile(d.caseRes.ID), run: func(m *Model) tea.Cmd {
-				return m.saveCase(d, d.caseRes.Case, false, leave)
+				return m.saveCase(d, false, leave)
 			}},
 			{label: "Discard changes", consequence: lostEdits(len(changes)), destructive: true, run: func(m *Model) tea.Cmd {
 				m.discard(d)
@@ -420,7 +427,7 @@ func countLost(n int) string {
 func (m *Model) changes(d *draft) []string {
 	var before project.RequestDraft
 	_ = json.Unmarshal([]byte(d.baseline), &before)
-	return requestChanges(before, d.request)
+	return append(requestChanges(before, d.request), d.caseChanges()...)
 }
 
 // requestChanges names each part of a request that differs: "the URL",
@@ -541,7 +548,7 @@ func (m *Model) quit() tea.Cmd {
 		slices.Sort(shared)
 		lines = append(lines, "", "Saving changes what "+listNames(slices.Compact(shared))+" send"+plural(len(slices.Compact(shared)), "s", "")+".")
 	}
-	m.modal = (&choiceModal{title: "Quit Reqscope?", quit: true, lines: lines, options: []choiceOption{
+	m.modal = (&choiceModal{title: "Quit Reqscope?", quit: true, back: m.modal, lines: lines, options: []choiceOption{
 		{label: "Keep working"},
 		saveAll,
 		{label: "Discard edits and quit", consequence: countLost(edits), destructive: true,
@@ -554,13 +561,11 @@ func (m *Model) quit() tea.Cmd {
 // as one changed on disk meanwhile, stops the quit and says why.
 func (m *Model) saveAll(dirty []*draft) tea.Cmd {
 	for _, d := range dirty {
-		c := d.caseRes.Case
-		c.Request = project.CloneDraft(d.request)
 		revision := d.caseRes.Revision
 		if d.deleted {
 			revision = ""
 		}
-		saved, err := project.SaveCase(m.root, c, revision, false)
+		saved, err := m.writeDraft(d, revision)
 		if err != nil {
 			m.sync()
 			m.fail(fmt.Errorf("could not save %s, so Reqscope is still open: %w", d.title(), err))

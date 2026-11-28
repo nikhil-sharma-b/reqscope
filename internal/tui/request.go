@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -23,12 +24,13 @@ import (
 // Drafts live for the session, one per endpoint or saved request, so moving
 // between endpoints never throws away what was typed.
 type draft struct {
-	key      string
-	request  project.RequestDraft
-	guided   []project.GuidedField
-	caseRes  *project.CaseResource
-	baseline string
-	label    string
+	key       string
+	request   project.RequestDraft
+	guided    []project.GuidedField
+	caseRes   *project.CaseResource
+	caseEdits *project.Case
+	baseline  string
+	label     string
 
 	cursor  int
 	offset  int
@@ -85,7 +87,7 @@ func newDraft(key string, r project.RequestDraft) *draft {
 
 func (d *draft) title() string {
 	if d.caseRes != nil {
-		return d.caseRes.Name
+		return d.workingCase().Name
 	}
 	return d.label
 }
@@ -93,7 +95,44 @@ func (d *draft) title() string {
 // dirty is true for saved requests with edits not yet written. Scratch and
 // endpoint drafts are kept for the session and never block leaving.
 func (d *draft) dirty() bool {
-	return d.caseRes != nil && encodeDraft(d.request) != d.baseline
+	return d.caseRes != nil && (encodeDraft(d.request) != d.baseline || len(d.caseChanges()) > 0)
+}
+
+func (d *draft) workingCase() project.Case {
+	c := d.caseRes.Case
+	if d.caseEdits != nil {
+		c = *d.caseEdits
+	}
+	c.Request = d.request
+	return c
+}
+
+func (d *draft) caseChanges() []string {
+	var changes []string
+	if d.caseEdits == nil {
+		return changes
+	}
+	diff := compareCaseDetails(d.caseRes.Case, *d.caseEdits)
+	if diff.name {
+		changes = append(changes, "the name")
+	}
+	if diff.checks {
+		changes = append(changes, "the checks")
+	}
+	if diff.rules {
+		changes = append(changes, "the comparison rules")
+	}
+	return changes
+}
+
+type caseDetailChanges struct{ name, checks, rules bool }
+
+func compareCaseDetails(before, after project.Case) caseDetailChanges {
+	return caseDetailChanges{
+		name:   before.Name != after.Name,
+		checks: !reflect.DeepEqual(before.Validation, after.Validation),
+		rules:  !reflect.DeepEqual(before.ComparisonIgnore, after.ComparisonIgnore),
+	}
 }
 
 func (d *draft) setExchange(ex project.Exchange) {
@@ -739,6 +778,12 @@ func (m *Model) show(d *draft) {
 }
 
 func (m *Model) openCase(c project.CaseResource) *draft {
+	d := m.caseDraft(c)
+	m.show(d)
+	return d
+}
+
+func (m *Model) caseDraft(c project.CaseResource) *draft {
 	key := "case:" + c.ID
 	d := m.drafts[key]
 	if d == nil {
@@ -746,7 +791,6 @@ func (m *Model) openCase(c project.CaseResource) *draft {
 		m.loadCase(d, c)
 		m.drafts[key] = d
 	}
-	m.show(d)
 	return d
 }
 
@@ -757,6 +801,7 @@ func (m *Model) loadCase(d *draft, c project.CaseResource) {
 	}
 	d.baseline = encodeDraft(d.request)
 	d.caseRes = &c
+	d.caseEdits = nil
 	d.conflict, d.deleted = nil, false
 	d.guided = nil
 	if e, ok := m.data.endpoints[c.Request.EndpointID]; ok {
@@ -811,8 +856,7 @@ func (m *Model) sendDraft(d *draft) tea.Cmd {
 		return nil
 	}
 	if d.caseRes != nil {
-		c := d.caseRes.Case
-		c.Request = d.request
+		c := d.workingCase()
 		if err := project.ValidateCase(c); err != nil {
 			m.fail(err)
 			return nil
@@ -867,7 +911,7 @@ func (m *Model) startSend(key string, request project.RequestDraft, confirmation
 	caseID, draftInputs := "", true
 	var validation map[string]any
 	if d.caseRes != nil {
-		caseID, validation, draftInputs = d.caseRes.ID, d.caseRes.Validation, d.dirty()
+		caseID, validation, draftInputs = d.caseRes.ID, d.workingCase().Validation, d.dirty()
 	}
 	root, env, creds := m.root, m.data.activeEnv, m.credentials
 	return func() tea.Msg {
@@ -944,13 +988,13 @@ func (m *Model) save(d *draft, asNew bool) tea.Cmd {
 		m.startNaming(d)
 		return nil
 	}
-	return m.saveCase(d, d.caseRes.Case, false, nil)
+	return m.saveCase(d, false, nil)
 }
 
 // saveCase writes a saved request's edits, then runs then, if given, once
 // they are on disk.
-func (m *Model) saveCase(d *draft, c project.Case, confirmed bool, then func(m *Model) tea.Cmd) tea.Cmd {
-	c.Request = project.CloneDraft(d.request)
+func (m *Model) saveCase(d *draft, confirmed bool, then func(m *Model) tea.Cmd) tea.Cmd {
+	c := d.workingCase()
 	if !confirmed {
 		refs, err := project.CaseReferences(m.root, c.ID)
 		if err != nil {
@@ -962,8 +1006,10 @@ func (m *Model) saveCase(d *draft, c project.Case, confirmed bool, then func(m *
 			for _, name := range m.scenarioNames(refs) {
 				lines = append(lines, "  "+name)
 			}
+			back := m.modal
 			m.modal = &confirmModal{title: "Change a shared request?", lines: lines, yes: "save",
-				onYes: func(m *Model) tea.Cmd { return m.saveCase(d, c, true, then) }}
+				onYes: func(m *Model) tea.Cmd { m.modal = back; return m.saveCase(d, true, then) },
+				onNo:  func(m *Model) tea.Cmd { m.modal = back; return nil }}
 			return nil
 		}
 	}
@@ -971,10 +1017,10 @@ func (m *Model) saveCase(d *draft, c project.Case, confirmed bool, then func(m *
 	if !d.deleted {
 		revision = d.caseRes.Revision
 	}
-	saved, err := project.SaveCase(m.root, c, revision, false)
+	saved, err := m.writeDraft(d, revision)
 	if err != nil {
 		if pe := (*project.Error)(nil); errors.As(err, &pe) && pe.Code == "revision_conflict" {
-			m.reconcile(d)
+			m.reconcile(d, then)
 			return nil
 		}
 		m.fail(err)
@@ -989,12 +1035,29 @@ func (m *Model) saveCase(d *draft, c project.Case, confirmed bool, then func(m *
 	return nil
 }
 
+func (m *Model) writeDraft(d *draft, revision string) (project.CaseResource, error) {
+	c := d.workingCase()
+	if c.Name != d.caseRes.Name || !sameEndpoint(c.Request, d.caseRes.Request) || d.deleted {
+		cases, err := project.Cases(m.root)
+		if err != nil {
+			return project.CaseResource{}, err
+		}
+		if nameTaken(cases, c.Name, c.Request, c.ID) {
+			return project.CaseResource{}, project.Fail("invalid_input", "the name %s is already used for %s; names are unique per endpoint", c.Name, m.routeName(c.Request))
+		}
+	}
+	return project.SaveCase(m.root, c, revision, false)
+}
+
 // reconcile asks how to combine edits with a version that changed on disk.
-func (m *Model) reconcile(d *draft) {
+func (m *Model) reconcile(d *draft, then func(m *Model) tea.Cmd) {
+	back := m.modal
+	cancel := func(m *Model) tea.Cmd { m.modal = back; return nil }
 	current, err := project.GetCase(m.root, d.caseRes.ID)
 	if err != nil {
 		m.modal = &confirmModal{title: "Deleted on disk", lines: []string{"“" + d.title() + "” was deleted outside Reqscope.", "Save it again with your edits?"}, yes: "save again",
-			onYes: func(m *Model) tea.Cmd { d.deleted = true; return m.saveCase(d, d.caseRes.Case, true, nil) }}
+			onYes: func(m *Model) tea.Cmd { m.modal = back; d.deleted = true; return m.saveCase(d, true, then) },
+			onNo:  cancel}
 		return
 	}
 	theirs, ours := m.summarise(current.Request), m.summarise(d.request)
@@ -1002,15 +1065,41 @@ func (m *Model) reconcile(d *draft) {
 	lines = append(lines, theirs...)
 	lines = append(lines, "", bold.Render("Yours"))
 	lines = append(lines, ours...)
-	m.modal = &confirmModal{title: "Changed on disk", lines: lines,
+	if changes := d.caseChanges(); len(changes) > 0 {
+		lines = append(lines, "", "Keep mine saves your edits to "+listNames(changes)+".")
+	}
+	m.modal = &confirmModal{title: "Changed on disk", lines: lines, onNo: cancel,
 		extra: []extraKey{
 			{"o", "keep mine", func(m *Model) tea.Cmd {
-				d.caseRes.Revision, d.deleted = current.Revision, false
-				return m.saveCase(d, current.Case, true, nil)
+				ours := d.workingCase()
+				diff := compareCaseDetails(d.caseRes.Case, ours)
+				merged := current.Case
+				if encodeDraft(d.request) != d.baseline {
+					merged.Request = ours.Request
+				}
+				if diff.name {
+					merged.Name = ours.Name
+				}
+				if diff.checks {
+					merged.Validation = ours.Validation
+				}
+				if diff.rules {
+					merged.ComparisonIgnore = ours.ComparisonIgnore
+				}
+				m.loadCase(d, current)
+				d.request, d.caseEdits = merged.Request, &merged
+				if d.request.Path == nil {
+					d.request.Path = map[string]string{}
+				}
+				m.modal = back
+				return m.saveCase(d, true, then)
 			}},
 			{"t", "take theirs", func(m *Model) tea.Cmd {
 				m.loadCase(d, current)
 				m.ok("Loaded the version on disk")
+				if then != nil {
+					return then(m)
+				}
 				return nil
 			}},
 		}}

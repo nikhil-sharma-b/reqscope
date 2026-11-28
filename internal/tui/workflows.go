@@ -37,20 +37,20 @@ func (m *Model) caseAction(id action) (bool, tea.Cmd) {
 	return true, nil
 }
 
-// editCaseDetails edits everything about a saved request as YAML, including
-// checks and comparison rules that have no form of their own.
+// editCaseDetails opens the full saved request as YAML.
 func (m *Model) editCaseDetails(c project.CaseResource) tea.Cmd {
-	current := c.Case
-	d := m.drafts["case:"+c.ID]
-	if d != nil {
-		current.Request = d.request
-	}
+	d := m.caseDraft(c)
+	revision := d.caseRes.Revision
+	current := d.workingCase()
 	b := toYAML(current)
 	text := "# The id cannot change.\n" +
 		"# validation runs on every send, for example:\n" +
 		"#   validation:\n#     assertions:\n#       - {kind: status-equals, value: 200}\n#       - {kind: header-present, name: content-type}\n" +
 		"# comparisonIgnore lists jsonPointers and headers to skip when comparing runs.\n" + string(b)
 	return m.editText(text, "yaml", func(m *Model, text string) (tea.Cmd, error) {
+		if err := caseEditorCurrent(d, revision); err != nil {
+			return nil, err
+		}
 		var next project.Case
 		if err := project.Decode([]byte(text), &next); err != nil {
 			return nil, err
@@ -66,13 +66,8 @@ func (m *Model) editCaseDetails(c project.CaseResource) tea.Cmd {
 		} else if nameTaken(cases, next.Name, next.Request, next.ID) {
 			return nil, project.Fail("invalid_input", "the name %s is already used for %s; names are unique per endpoint", next.Name, m.routeName(next.Request))
 		}
-		if d == nil {
-			d = newDraft("case:"+c.ID, c.Request)
-			m.loadCase(d, c)
-			m.drafts[d.key] = d
-		}
-		d.request = next.Request
-		return m.saveCase(d, next, false, nil), nil
+		d.request, d.caseEdits = next.Request, &next
+		return m.saveCase(d, false, nil), nil
 	})
 }
 
@@ -507,8 +502,8 @@ func (m *Model) comparisonViewer(c project.Comparison) modal {
 		lines = append(lines, quiet.Render("    ")+badStyle.Render("− "+clip(valueText(d.Before), 80)))
 		lines = append(lines, quiet.Render("    ")+okStyle.Render("+ "+clip(valueText(d.After), 80)))
 	}
-	if len(c.Ignore.JSONPointers)+len(c.Ignore.Headers) > 0 {
-		lines = append(lines, "", quiet.Render("Ignored  "+strings.Join(append(append([]string(nil), c.Ignore.JSONPointers...), c.Ignore.Headers...), ", ")))
+	if ignored := ignoredFields(c.Ignore); len(ignored) > 0 {
+		lines = append(lines, "", quiet.Render("Ignored  "+strings.Join(ignored, ", ")))
 	}
 	if len(c.Limitations) > 0 {
 		lines = append(lines, "", bold.Render("Not compared"))

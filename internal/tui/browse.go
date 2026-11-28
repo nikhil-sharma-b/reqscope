@@ -408,6 +408,7 @@ func (m *Model) casePreview(c project.CaseResource, width int) []string {
 	}
 	if d := m.drafts["case:"+c.ID]; d != nil && d.dirty() {
 		lines = append(lines, warnStyle.Render("● Edited and not saved yet"))
+		c.Case = d.workingCase()
 	}
 	if checks := caseChecks(c.Validation); len(checks) > 0 {
 		lines = append(lines, "", section("Checks"))
@@ -437,7 +438,7 @@ func (m *Model) casePreview(c project.CaseResource, width int) []string {
 	} else {
 		lines = append(lines, quiet.Render("Not run yet."))
 	}
-	if ignored := append(append([]string(nil), c.ComparisonIgnore.JSONPointers...), c.ComparisonIgnore.Headers...); len(ignored) > 0 {
+	if ignored := ignoredFields(c.ComparisonIgnore); len(ignored) > 0 {
 		lines = append(lines, "", clip(quiet.Render("ignored  ")+strings.Join(ignored, ", "), width))
 	}
 	if names := m.caseUsers(c.ID); len(names) > 0 {
@@ -470,6 +471,12 @@ func assertionCheck(a map[string]any) [2]string {
 	kind, _ := a["kind"].(string)
 	name, _ := a["name"].(string)
 	pointer, _ := a["pointer"].(string)
+	if path, ok := a["path"].(string); ok {
+		pointer = path
+	}
+	if pointer == "" {
+		pointer = "$"
+	}
 	value := exampleText(a["value"])
 	switch kind {
 	case "status-equals":
@@ -480,9 +487,16 @@ func assertionCheck(a map[string]any) [2]string {
 		return [2]string{name, "present"}
 	case "header-equals":
 		return [2]string{name, "= " + value}
+	case "header-contains":
+		return [2]string{name, "contains " + value}
 	case "json-present":
 		return [2]string{pointer, "present"}
 	case "json-equals":
+		if raw, ok := a["valueJSON"].(string); ok {
+			if err := json.Unmarshal([]byte(raw), &value); err != nil || raw == "null" {
+				value = raw
+			}
+		}
 		return [2]string{pointer, "= " + value}
 	}
 	return [2]string{kind, value}
