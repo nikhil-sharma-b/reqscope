@@ -213,6 +213,10 @@ func (c *Credentials) forRun() *Credentials {
 		run.known[k] = v
 	}
 	run.transient = map[string]localCredential{}
+	if c.vault == nil {
+		c.vault = &signInVault{values: map[string]string{}}
+	}
+	run.vault = c.vault
 	return run
 }
 func (c *Credentials) releaseRun(parent *Credentials) {
@@ -299,11 +303,20 @@ func (c *Credentials) protectResponse(root, env string, ex *Exchange) (func(), e
 	if err != nil {
 		return nil, err
 	}
-	if len(a.ProtectedPointers[e.ID]) == 0 {
-		return nil, nil
+	var pointers []string
+	for _, ps := range a.ProtectedPointers[e.ID] {
+		pointers = append(pointers, ps...)
 	}
 	body, parseErr := jsonValue(ex.Body)
-	if parseErr != nil || ex.Truncated || ex.Binary {
+	readable := parseErr == nil && !ex.Truncated && !ex.Binary
+	if readable {
+		// The environment's own sign-in, sent by hand, keeps its tokens hidden.
+		pointers = append(pointers, signInPointers(e.Environment, body, ex.Method, ex.Destination)...)
+	}
+	if len(pointers) == 0 {
+		return nil, nil
+	}
+	if !readable {
 		ex.Body = ""
 		ex.Headers = http.Header{}
 		ex.BodyWithheld = true
@@ -311,20 +324,15 @@ func (c *Credentials) protectResponse(root, env string, ex *Exchange) (func(), e
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, pointers := range a.ProtectedPointers[e.ID] {
-		for _, pointer := range pointers {
-			value, ok := pointerValue(body, pointer)
-			if ok {
-				c.rememberProtectedValue(value)
-			}
+	for _, pointer := range pointers {
+		if value, ok := pointerValue(body, pointer); ok {
+			c.rememberProtectedValue(value)
 		}
 	}
 	return func() {
-		for _, pointers := range a.ProtectedPointers[e.ID] {
-			for _, pointer := range pointers {
-				if _, ok := pointerValue(body, pointer); ok {
-					body = redactPointer(body, pointer)
-				}
+		for _, pointer := range pointers {
+			if _, ok := pointerValue(body, pointer); ok {
+				body = redactPointer(body, pointer)
 			}
 		}
 		b, _ := json.Marshal(body)

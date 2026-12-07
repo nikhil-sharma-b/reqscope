@@ -29,6 +29,7 @@ type AccessReview struct {
 }
 type localAccess struct {
 	ProtectedPointers map[string]map[string][]string        `json:"protectedPointers,omitempty"`
+	SignIns           map[string]localSignIn                `json:"signIns,omitempty"`
 	Extractions       map[string]map[string]string          `json:"extractions,omitempty"`
 	SourceOrigins     map[string]bool                       `json:"sourceOrigins,omitempty"`
 	Credentials       map[string]map[string]localCredential `json:"credentials,omitempty"`

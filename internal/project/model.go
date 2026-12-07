@@ -65,6 +65,9 @@ type Environment struct {
 	// ApprovedOrigins are origins besides the base URLs that interactive
 	// sends in this environment may reach.
 	ApprovedOrigins []string `json:"approvedOrigins,omitempty" yaml:"approvedOrigins,omitempty"`
+	// SignIn says how the environment signs in, so its requests carry an
+	// access token. It holds no values.
+	SignIn *SignIn `json:"signIn,omitempty" yaml:"signIn,omitempty"`
 }
 type Resource struct {
 	Environment
@@ -116,6 +119,9 @@ func ValidateEnvironment(e Environment) error {
 		if origin, err := Origin(raw); err != nil || origin != raw {
 			return Fail("invalid_input", "approved origin %q must be scheme://host[:port]", raw)
 		}
+	}
+	if e.SignIn != nil {
+		return validateSignIn(*e.SignIn)
 	}
 	return nil
 }

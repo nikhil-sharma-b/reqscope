@@ -65,6 +65,8 @@ type SendOptions struct {
 	Confirmation    string
 	// NoRedirects returns a redirect as the response instead of following it.
 	NoRedirects bool
+	// signInRetried marks the send again after renewing the sign-in.
+	signInRetried bool
 }
 type PreparedRequest struct {
 	Method         string `json:"method"`
@@ -100,6 +102,8 @@ type Exchange struct {
 	// SecretInResponse names a credential sent with the request that came
 	// back in the response. The response is redacted and never stored.
 	SecretInResponse *SecretLeak `json:"secretInResponse,omitempty"`
+	// SignIn says what the environment's sign-in did for this send.
+	SignIn *SignInNote `json:"signIn,omitempty"`
 }
 
 // TransportFailure is why a request got no response. Kind is timeout, dns,
@@ -446,6 +450,7 @@ func Send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 func send(ctx context.Context, root, env string, d RequestDraft, opts SendOptions, endpoint *Endpoint, snapshot bool) (result Exchange, err error) {
 	started := time.Now()
 	id := newRunID()
+	outer := ctx
 	c := opts.Credentials
 	if c == nil {
 		c = DefaultCredentials
@@ -453,7 +458,13 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 	var p PreparedRequest
 	var used []localCredential
 	var bodyTemplate string
+	// superseded: the send was made again after renewing the sign-in, and
+	// that send reports and records itself.
+	superseded := false
 	defer func() {
+		if superseded {
+			return
+		}
 		err = c.SanitizeError(err)
 		result.RunID = id
 		result.CaseID = opts.CaseID
@@ -540,6 +551,11 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 	if err != nil {
 		return Exchange{}, err
 	}
+	auth := c.applySignIn(outer, root, env, p.request.URL.String(), p.request.Header, opts.Interactive, opts.signInRetried)
+	if auth != nil && auth.token != "" {
+		p.request.Header.Set(auth.header, auth.value)
+		used = append(used, c.signInCredential(auth))
+	}
 	timeout := 30 * time.Second
 	if d.TimeoutMS != 0 {
 		timeout = time.Duration(d.TimeoutMS) * time.Millisecond
@@ -617,6 +633,12 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 			return err
 		}
 		for _, item := range used {
+			if item.signIn {
+				if !underBase(item.Destination, req.URL.String()) {
+					req.Header.Del(item.Field)
+				}
+				continue
+			}
 			if err := checkSecretPosition(items, c.bindingReview(current), credentialPosition{Destination: req.URL.String(), Module: p.draft.Module, In: item.In, Field: item.Field}, "{{secret:"+item.Name+"}}"); err != nil {
 				return err
 			}
@@ -652,6 +674,24 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 	result.Binary = !utf8.Valid(b) || strings.ContainsRune(string(b), 0) || binaryContentType(response.Header.Get("Content-Type"))
 	if !result.Binary {
 		result.Body = string(b)
+	}
+	if auth != nil {
+		result.SignIn = auth.note(result.Status)
+		if result.Status == http.StatusUnauthorized && auth.on401 {
+			how, renewErr := c.renew(outer, root, env, opts.Interactive, auth.token)
+			if renewErr == nil {
+				superseded = true
+				retry := opts
+				retry.signInRetried = true
+				again, err := send(outer, root, env, d, retry, endpoint, snapshot)
+				if again.SignIn == nil {
+					again.SignIn = &SignInNote{}
+				}
+				again.SignIn.Renewed = how
+				return again, err
+			}
+			result.SignIn.Problem = c.Sanitize(sentenceCase(renewErr.Error()))
+		}
 	}
 	result.SecretInResponse = c.secretIn(result, used)
 	var captureErr error
