@@ -50,6 +50,7 @@ const Usage = `Usage: reqscope [--project PATH] [--output json] COMMAND
   scenario delete ID_OR_NAME --input FILE|- [--preview]
   scenario validate|run ID_OR_NAME [--env ID_OR_NAME]
   secret list|inspect --env ID_OR_NAME
+  signin status|run|out --env ID_OR_NAME
   access inspect --env ID_OR_NAME
   environment list|get ID_OR_NAME
   environment check-access --env ID_OR_NAME --module MODULE [--url URL]
@@ -165,7 +166,7 @@ func exitCode(err error) int {
 			return 2
 		case "not_found", "revision_conflict", "ambiguous_resource":
 			return 3
-		case "access_denied", "credential_unavailable":
+		case "access_denied", "credential_unavailable", "sign_in_failed", "sign_in_needed":
 			return 4
 		case "check_failed", "scenario_failed":
 			return 6
@@ -310,6 +311,9 @@ func execute(o options, in io.Reader) (any, error) {
 	group, action := o.args[0], o.args[1]
 	if group == "secret" || group == "access" {
 		return credentialCommand(o)
+	}
+	if group == "signin" {
+		return signInCommand(o)
 	}
 	if group == "variables" {
 		return variablesCommand(o, in)

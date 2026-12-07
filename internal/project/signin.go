@@ -657,6 +657,9 @@ func (c *Credentials) signInWithDetails(ctx context.Context, root string, st sig
 		return Fail("access_denied", "%s points somewhere new since you signed in; sign in again in the TUI to send your details there", st.envName)
 	}
 	raw := c.signInGet(st.local.Details, st.local.Session)
+	if raw == "" && st.local.Session {
+		return Fail("credential_unavailable", "the sign-in for %s is kept for one TUI session only, so it can't be used here; sign in again in the TUI", st.envName)
+	}
 	if raw == "" {
 		return Fail("credential_unavailable", "Reqscope no longer has your sign-in details for %s; sign in again in the TUI", st.envName)
 	}

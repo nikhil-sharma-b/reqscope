@@ -4,8 +4,10 @@
 
 **Blocked by:** 02, 03
 
-**Status:** open
+**Status:** done
 
-- [ ] `signin status|run|out --env NAME` report, renew and forget the sign-in, under the existing CLI grant
-- [ ] Session-only sign-ins are unavailable to the CLI and say so
-- [ ] Tests cover CLI sends with an attached token, renewal on 401 and denial without a grant
+**Implementation:** `internal/cli/signin.go`; `make check` and `make test` passed.
+
+- [x] `signin status|run|out --env NAME` report, renew and forget the sign-in, under the existing CLI grant
+- [x] Session-only sign-ins are unavailable to the CLI and say so
+- [x] Tests cover CLI sends with an attached token, renewal on 401 and denial without a grant
