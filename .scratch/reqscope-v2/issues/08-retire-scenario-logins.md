@@ -4,8 +4,11 @@
 
 **Blocked by:** 02, 04
 
-**Status:** open
+**Status:** done, except the design file
 
-- [ ] Scenario runs use the environment's sign-in like any request
-- [ ] Scenarios with secretExtracts still run; the editor suggests setting up sign-in instead
-- [ ] README and design describe sign-in, not login chaining, as the way to authenticate
+**Implementation:** login steps offer **Use sign-in instead…** (`internal/tui/scenario_steps.go`); README and PRODUCT.md describe sign-in; `make check` and `make test` passed. `design.figcraft` is not updated yet.
+
+- [x] Scenario runs use the environment's sign-in like any request
+- [x] Scenarios with secretExtracts still run; the editor suggests setting up sign-in instead
+- [x] README and PRODUCT.md describe sign-in, not login chaining, as the way to authenticate
+- [ ] design.figcraft shows the sign-in and scenario step screens

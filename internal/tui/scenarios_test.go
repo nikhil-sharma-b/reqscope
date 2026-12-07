@@ -453,3 +453,22 @@ func TestScenarioFailureExplainsAndRunsAgainFromTheFailedStep(t *testing.T) {
 		t.Fatalf("%v", requests)
 	}
 }
+
+func TestLoginStepPointsToSignIn(t *testing.T) {
+	root, add, find := petWorkspace(t, "http://127.0.0.1:1")
+	s, err := project.SaveScenario(root, project.Scenario{ID: uuid.NewString(), Name: "Old login", Steps: []project.ScenarioStep{
+		{ID: "login", CaseID: add.ID, SecretExtracts: map[string]project.SecretExtraction{"session": {Pointer: "/token", Destinations: []project.CredentialBinding{{Kind: "bearer", Module: "api", Destination: "http://127.0.0.1:1/pets", In: "header", Field: "Authorization"}}}}},
+		{ID: "find", CaseID: find.ID},
+	}}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(t, root, 160, 50)
+	press(m, "3", "enter")
+	wantScreen(t, m, s.Name, "Step 1 logs in. Sign-in can replace it")
+	press(m, "g", "enter")
+	wantScreen(t, m, "This step logs in and passes its token on.", "Use sign-in instead…")
+	moveTo(t, m, "Use sign-in instead…")
+	press(m, "enter")
+	wantScreen(t, m, "Sign in to staging", "Which request signs you in?")
+}

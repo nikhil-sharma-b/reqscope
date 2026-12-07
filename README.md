@@ -180,7 +180,7 @@ a resize.
 | --- | --- |
 | Endpoints | `Enter` open a request, `/` find (type a verb such as `delete` to find by method), `i` import, `n` blank request, `R` refresh the API, `y` copy its URL, path or curl. Saved requests are listed under their endpoint: `Enter` opens one, `s` runs it as saved, `E` edits its name, checks and comparison rules, and `:` has Duplicate and Delete… |
 | History | `Enter` open the run, `space` mark it (with two marked, `Enter` compares them), `p` pin or unpin, `/` find by endpoint, status or environment, `:` Reopen as request, Pin or Unpin, and Delete… |
-| Scenarios | `Enter` edit the steps, `s` run, `n` new, `:` Check, Duplicate and Delete…; approving protected logins is in the command search. In the editor, `alt ↑↓` reorders steps |
+| Scenarios | `Enter` edit the steps, `s` run, `n` new, `:` Check, Duplicate and Delete…; approving protected logins is in the command search. In the editor, `Enter` on a step fills its fields from earlier steps or edits its request, and `alt ↑↓` reorders steps |
 
 Environments are not a place. `e` opens the picker from any screen; choosing
 one switches at once, and **Manage environments…** opens the full screen. Its
@@ -712,19 +712,74 @@ revisions and contract digests. Unsuccessful scenarios exit 6, including
 transport failures inside a scenario; access denial before any send exits 4,
 and cancellation exits 130. Ctrl+C cancels active transport and further steps.
 
+A step can send its own request instead of a saved case: give it a `name` and
+a `request` (the same shape as `request send` input) in place of `caseId`.
+Its request lives in the scenario file, so nothing needs saving first.
+
 In the TUI, Scenarios lists scenarios with their step count and last result.
-`n` creates one and Enter edits its steps: add saved requests from a picker,
-reorder them with `alt ↑↓`, and pass values to later steps as `{{name}}`.
+`n` creates one and Enter edits its steps. **Add step…** lists every endpoint
+with its saved requests beneath; type to find one. An endpoint step starts
+from the contract and keeps its own request in the scenario: **Edit the
+request** opens it in the request screen, where changes are kept as you make
+them, and Esc returns to the steps. `alt ↑↓` reorders steps.
+
+To pass a value, open the step that needs it. Reqscope suggests plain matches,
+such as **Use id from step 1 for {petId} in the path**; **Fill a field from an
+earlier step…** lists the step's path, query, header and body fields, then the
+values earlier steps got back in the last run (or the contract's examples
+before the first run). Reqscope names the value, records where it came from
+and writes it into the field. A step that sends a saved request can only fill
+the `{{names}}` it already uses; **Copy the request into this scenario**
+gives it its own copy to fill any field.
 `s` runs it and shows each step's state; Esc stops after the current step and
 says what was not sent. Check, Duplicate and Delete… are in its `:` menu.
 Each step that sends to production asks first, as a single request does; Esc
 at that prompt stops the run. Saving a saved request that scenarios use names
 them and asks first.
 
-Secure login chaining
---------------------
+Sign-in
+-------
 
-Use `secretExtracts` for login tokens. For example, a login step can declare:
+An environment signs in once, and every request to its API then carries an
+access token: single requests, scenario steps and CLI sends alike. In the TUI,
+choose **Sign in…** from `:` (or **Sign-in…** on an environment under
+**Manage environments…**), pick the request that signs in (Reqscope suggests
+the likeliest, such as `POST /auth/login`) and type your details. Reqscope
+sends them, finds the access token, refresh token and expiry in the response
+and shows what it found. Nothing is kept until you choose Done; **Pick the
+token fields myself…** and **Refresh another way…** cover responses it can't
+read on its own.
+
+The environment file keeps only how sign-in works under `signIn`: the request,
+which response fields hold the tokens, the refresh request and the renewal
+rules. Your details and tokens stay in the system keychain, or for the session
+only. A request that sets the header itself keeps its own. The token goes in
+`Authorization: Bearer …`, or in the contract's API key header when it names
+exactly one. Renewal rules, each switchable under **Renewal rules…**:
+
+- Refresh before it expires: when the token expires within 30 seconds.
+- After a 401: renew the sign-in and send the request again, once.
+- If refreshing fails: sign in again with the kept details.
+
+A sign-in belongs to the base URL it was made for. If the environment's address
+changes, nothing is sent until you sign in again in the TUI, which asks first.
+Details and tokens are redacted from output and history, and token fields are
+hidden when you send the sign-in request by hand. A 401 without a sign-in
+suggests setting one up.
+
+`signin status|run|out --env NAME` reports the sign-in, signs in again with the
+kept details, and signs out while keeping the details. Setting up a sign-in
+and typing details happen only in the TUI; session-only sign-ins are not
+available to the CLI. CLI sends still need the environment's CLI access.
+
+Login steps in older scenarios
+------------------------------
+
+Sign-in replaces login steps. Scenarios saved with `secretExtracts` keep
+running as described here, and the editor offers **Use sign-in instead…** on
+their login step.
+
+A login step can declare:
 
 ```json
 "secretExtracts": {

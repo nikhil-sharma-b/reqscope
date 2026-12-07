@@ -715,6 +715,9 @@ func (m *Model) scenarioEditorView(width, height int) []string {
 		lines = append(lines, "", section("Values passed between steps"))
 		lines = append(lines, values...)
 	}
+	if login := slices.IndexFunc(steps, func(st project.ScenarioStep) bool { return len(st.SecretExtracts) > 0 }); login >= 0 {
+		lines = append(lines, "", clip(fmt.Sprintf("Step %d logs in. Sign-in can replace it: open the step and choose Use sign-in instead.", login+1), w))
+	}
 	lines = append(lines, "", quiet.Render(clip("Steps run top to bottom. A value can only be used after the step that sets it.", w)))
 	for i := range lines {
 		lines[i] = "  " + lines[i]

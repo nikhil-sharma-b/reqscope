@@ -160,6 +160,10 @@ func (m *Model) openStep(i int) {
 	if where := m.stepWhere(st); where != "" {
 		c.lines = []string{quiet.Render(where)}
 	}
+	if len(st.SecretExtracts) > 0 {
+		c.lines = append(c.lines, "", "This step logs in and passes its token on.", quiet.Render("Sign-in does this for every request to the environment, and renews the token."))
+		c.options = append(c.options, choiceOption{label: "Use sign-in instead…", run: func(m *Model) tea.Cmd { m.openSignIn(""); return nil }})
+	}
 	for _, s := range m.suggestValues(m.scen.s, i) {
 		c.options = append(c.options, choiceOption{label: "Use " + valueWords(s.from) + " for " + s.field.words(), tag: "  suggested",
 			run: func(m *Model) tea.Cmd { m.passValue(s.from, i, s.field); return nil }})
