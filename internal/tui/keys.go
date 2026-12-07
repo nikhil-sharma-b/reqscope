@@ -92,7 +92,7 @@ func actionTable() []actionDef {
 		{actOpen, "open", "Open the selection", []string{"enter"}, b, 1},
 		{actFilter, "find", "Find in the list", []string{"/"}, b, 2},
 
-		{actImport, "import", "Import an OpenAPI file or Swagger URL", []string{"i"}, []scope{scopeEndpoints}, 4},
+		{actImport, "import", "Import an OpenAPI, Swagger or Postman spec", []string{"i"}, []scope{scopeEndpoints}, 4},
 		{actNewRequest, "new", "Start a blank request", []string{"n"}, []scope{scopeEndpoints, scopeSaved}, 6},
 		{actRefreshSource, "refresh", "Refresh the API source and review the changes", []string{"R"}, []scope{scopeEndpoints}, 0},
 

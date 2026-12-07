@@ -768,7 +768,7 @@ func failedChecks(checks []project.CheckResult) int {
 func (m *Model) noEndpoints() []string {
 	lines := []string{bold.Render("No endpoints yet"), "",
 		accent.Render("› ") + bold.Render("Import an API spec"),
-		"  " + quiet.Render("Swagger UI link, OpenAPI URL or file")}
+		"  " + quiet.Render("Swagger UI, OpenAPI, Postman or file")}
 	if m.data.activeEnv == "" {
 		lines = append(lines, "", quiet.Render("Nothing is sent anywhere until you"), quiet.Render("choose an environment."))
 	}
@@ -859,7 +859,7 @@ func (m *Model) schemaSource() source {
 	}
 	src.empty = []string{"No schemas."}
 	if len(m.data.specs) == 0 {
-		src.empty = []string{"No API imported yet.", "", hint(m.keyName(actImport), "import an OpenAPI file or a Swagger URL")}
+		src.empty = []string{"No API imported yet.", "", hint(m.keyName(actImport), "import an OpenAPI, Swagger or Postman spec")}
 	} else if m.lists[endpointsPlace].query() != "" {
 		src.empty = m.noMatch()
 	}
