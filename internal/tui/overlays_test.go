@@ -55,7 +55,7 @@ func TestCommandMenuGroupsFiltersAndClears(t *testing.T) {
 			t.Fatalf("groups out of order:\n%s", view)
 		}
 		// A command's key shows on the right; one without a key shows none.
-		if !hasLineEnding(m, "Import an OpenAPI file or Swagger URL", "i") || !hasLineEnding(m, "Choose environment…", "e") {
+		if !hasLineEnding(m, "Import an OpenAPI, Swagger or Postman spec", "i") || !hasLineEnding(m, "Choose environment…", "e") {
 			t.Fatalf("keys missing on the right:\n%s", view)
 		}
 		wantCentred(t, m, "Commands")
@@ -65,7 +65,7 @@ func TestCommandMenuGroupsFiltersAndClears(t *testing.T) {
 	press(m, ":")
 	typeText(m, "reload")
 	wantScreen(t, m, "Reload the project files", "esc clear")
-	rejectScreen(t, m, "Import an OpenAPI file or Swagger URL", "Go to")
+	rejectScreen(t, m, "Import an OpenAPI, Swagger or Postman spec", "Go to")
 	// Typing reaches other screens' commands, under their screen's name.
 	press(m, "ctrl+u")
 	typeText(m, "pin or unpin")
