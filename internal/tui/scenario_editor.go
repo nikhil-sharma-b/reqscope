@@ -181,12 +181,13 @@ func (m *Model) stepUses(steps []project.ScenarioStep, i int) []stepUse {
 	return out
 }
 
+// displayPointer names a place in a response as people read it: id,
+// owner.name, items[0].id.
 func displayPointer(p string) string {
 	if p == "" {
-		return "$"
+		return "the whole response"
 	}
 	var b strings.Builder
-	b.WriteString("$")
 	for _, seg := range strings.Split(strings.TrimPrefix(p, "/"), "/") {
 		seg = strings.NewReplacer("~1", "/", "~0", "~").Replace(seg)
 		if strings.ContainsAny(seg, ".[] ") {
@@ -195,19 +196,23 @@ func displayPointer(p string) string {
 		if _, err := strconv.Atoi(seg); err == nil {
 			b.WriteString("[" + seg + "]")
 		} else {
-			b.WriteString("." + seg)
+			if b.Len() > 0 {
+				b.WriteString(".")
+			}
+			b.WriteString(seg)
 		}
 	}
 	return b.String()
 }
 
-// toPointer reads $.a.b[0] or a JSON Pointer such as /a/b/0.
+// toPointer reads id, owner.name, items[0].id, $.id or a JSON Pointer such
+// as /items/0/id.
 func toPointer(s string) string {
 	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "$") {
+	if strings.HasPrefix(s, "/") {
 		return s
 	}
-	s = strings.NewReplacer("[", ".", "]", "").Replace(strings.TrimPrefix(s, "$"))
+	s = strings.NewReplacer("[", ".", "]", "").Replace(strings.TrimPrefix(strings.TrimPrefix(s, "$"), "."))
 	var segs []string
 	for _, seg := range strings.Split(s, ".") {
 		if seg != "" {
@@ -368,11 +373,11 @@ func (m *Model) valueForm(i int, name string) {
 	if where := m.stepWhere(st); where != "" {
 		note = append(note, quiet.Render(where), "")
 	}
-	note = append(note, section("Pass to later steps"), quiet.Render("Later steps write {{name}} in a path, query, header or body."))
+	note = append(note, section("Pass to later steps"), quiet.Render("Where the value is in the response, such as id or items[0].id."))
 	m.modal = &formModal{title: m.stepTitle(i), label: "save", note: note,
 		fields: []*formField{
 			{label: "Name", input: newInput(name, "petId")},
-			{label: "From", input: newInput(from, "$.id"), note: "response body"},
+			{label: "From", input: newInput(from, "id"), note: "response body"},
 		},
 		submit: func(m *Model, f *formModal) (tea.Cmd, error) {
 			next := strings.TrimSpace(f.fields[0].value())
@@ -687,7 +692,7 @@ func (m *Model) scenarioEditorView(width, height int) []string {
 			} else if x, ok := st.SecretExtracts[n]; ok {
 				from = " ← " + displayPointer(x.Pointer) + " (protected)"
 			}
-			notes = append(notes, sp("sets  ", accent), plain(n+from+"  "))
+			notes = append(notes, sp("passes  ", accent), plain(n+from+"  "))
 		}
 		for _, u := range m.stepUses(normalized, i) {
 			text, style := u.name, lipglossPlain
@@ -749,9 +754,9 @@ func (m *Model) valueLines(steps []project.ScenarioStep, width int) []string {
 			}
 			from := ""
 			if p, ok := st.Extracts[n]; ok {
-				from = " from " + displayPointer(p)
+				from = "'s " + displayPointer(p)
 			} else if x, ok := st.SecretExtracts[n]; ok {
-				from = " from " + displayPointer(x.Pointer)
+				from = "'s " + displayPointer(x.Pointer)
 			}
 			values[n].set = append(values[n].set, fmt.Sprintf("step %d%s", i+1, from))
 		}
@@ -766,9 +771,9 @@ func (m *Model) valueLines(steps []project.ScenarioStep, width int) []string {
 	var out []string
 	for _, n := range sortedKeys(values) {
 		v := values[n]
-		text := "set by " + strings.Join(v.set, ", ")
+		text := "from " + strings.Join(v.set, ", ")
 		if len(v.used) > 0 {
-			text += " · used by " + strings.Join(v.used, ", ")
+			text += " · used by step " + strings.Join(v.used, ", ")
 		} else {
 			text += " · not used yet"
 		}

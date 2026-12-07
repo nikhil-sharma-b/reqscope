@@ -138,6 +138,13 @@ func (m *Model) addStep(c project.CaseResource) {
 // contract the way opening the endpoint fills it.
 func (m *Model) addEndpointStep(ep *project.Endpoint) {
 	r, _ := project.EndpointDraft(*ep)
+	// A step sends without anyone opening it, so it starts from the
+	// contract's example body, as editing an empty body does.
+	if r.Body == "" && r.BodyType == "json" {
+		if sample := project.BodySample(*ep); sample != nil {
+			r.Body = prettyBody(exampleJSON(sample))
+		}
+	}
 	name, _ := ep.Operation["summary"].(string)
 	if strings.TrimSpace(name) == "" {
 		name = ep.Method + " " + ep.Path
@@ -145,26 +152,59 @@ func (m *Model) addEndpointStep(ep *project.Endpoint) {
 	m.appendStep(project.ScenarioStep{ID: m.scen.uniqueStepID(name), Name: name, Request: &r})
 }
 
-// openStep is what can be done with a step: change what it sends, pass a
-// value on, or remove it.
+// openStep is what can be done with a step: fill its fields from earlier
+// steps, change what it sends, or remove it. Plain matches come first.
 func (m *Model) openStep(i int) {
 	st := m.scen.s.Steps[i]
 	c := &choiceModal{title: m.stepTitle(i)}
 	if where := m.stepWhere(st); where != "" {
 		c.lines = []string{quiet.Render(where)}
 	}
+	for _, s := range m.suggestValues(m.scen.s, i) {
+		c.options = append(c.options, choiceOption{label: "Use " + valueWords(s.from) + " for " + s.field.words(), tag: "  suggested",
+			run: func(m *Model) tea.Cmd { m.passValue(s.from, i, s.field); return nil }})
+	}
+	if i > 0 {
+		c.options = append(c.options, choiceOption{label: "Fill a field from an earlier step…", run: func(m *Model) tea.Cmd { m.fillFromEarlier(i); return nil }})
+	}
 	if _, _, ok := m.stepRequest(st); ok {
 		c.options = append(c.options, choiceOption{label: "Edit the request", run: func(m *Model) tea.Cmd { m.openStepRequest(i); return nil }})
 	}
-	for _, name := range sortedKeys(st.Extracts) {
-		c.options = append(c.options, choiceOption{label: name + " ← " + displayPointer(st.Extracts[name]), tag: "  passed to later steps",
-			run: func(m *Model) tea.Cmd { m.valueForm(i, name); return nil }})
+	if st.Request == nil {
+		if _, _, ok := m.stepRequest(st); ok {
+			c.options = append(c.options, choiceOption{label: "Copy the request into this scenario", tag: "  to fill any field",
+				run: func(m *Model) tea.Cmd { m.copyStepRequest(i); return nil }})
+		}
 	}
-	c.options = append(c.options, choiceOption{label: "Pass a value to later steps…", run: func(m *Model) tea.Cmd { m.valueForm(i, ""); return nil }})
+	for _, name := range sortedKeys(st.Extracts) {
+		c.options = append(c.options, choiceOption{label: "Passes " + displayPointer(st.Extracts[name]) + " as " + name,
+			run: func(m *Model) tea.Cmd { m.passedMenu(i, name); return nil }})
+	}
 	if len(m.scen.s.Steps) > 1 {
 		c.options = append(c.options, choiceOption{label: "Remove step…", run: func(m *Model) tea.Cmd { m.confirmRemoveStep(i); return nil }})
 	}
 	m.modal = c.open()
+}
+
+// copyStepRequest gives a saved-request step its own copy, so its fields
+// can be filled without changing the saved request.
+func (m *Model) copyStepRequest(i int) {
+	e := m.scen
+	st := e.s.Steps[i]
+	c, ok := m.caseByID(st.CaseID)
+	if !ok {
+		return
+	}
+	r := project.CloneDraft(c.Request)
+	previous := e.s.Steps
+	e.s.Steps = slices.Clone(e.s.Steps)
+	e.s.Steps[i].CaseID, e.s.Steps[i].Name, e.s.Steps[i].Request = "", c.Name, &r
+	if err := m.saveScenarioDraft(); err != nil {
+		e.s.Steps = previous
+		m.fail(err)
+		return
+	}
+	m.ok("Step " + fmt.Sprint(i+1) + " now has its own copy of “" + c.Name + "”")
 }
 
 // confirmRemoveStep is a Choice list with Keep selected.

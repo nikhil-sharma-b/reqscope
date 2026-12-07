@@ -231,7 +231,7 @@ func LatestScenarioRuns(root string) (map[string]Run, error) {
 			}
 			if r.Scenario != nil {
 				for i := range r.Scenario.Steps {
-					r.Scenario.Steps[i].Exchange = Exchange{Status: r.Scenario.Steps[i].Exchange.Status}
+					r.Scenario.Steps[i].Exchange = Exchange{Status: r.Scenario.Steps[i].Exchange.Status, RunID: r.Scenario.Steps[i].Exchange.RunID}
 				}
 			}
 			out[r.ScenarioID] = r
