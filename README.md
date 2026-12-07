@@ -1,6 +1,6 @@
 # Reqscope
 
-Reqscope is a local API workspace with a keyboard-driven TUI and a noninteractive CLI. It initializes and reopens projects, imports local and remote Swagger/OpenAPI specifications, discovers Swagger UI sources, inspects endpoints and schemas, and sends HTTP requests with protected credentials. It records sanitized runs, executes secure scenarios, compares responses and refreshes imported contracts.
+Reqscope is a local API workspace with a keyboard-driven TUI and a noninteractive CLI. It initializes and reopens projects, imports local and remote Swagger/OpenAPI specifications and Postman collections, discovers Swagger UI sources, inspects endpoints and schemas, and sends HTTP requests with protected credentials. It records sanitized runs, executes secure scenarios, compares responses and refreshes imported contracts.
 
 Requires Go 1.26 or newer. Linux and macOS are the supported targets.
 
@@ -102,6 +102,37 @@ headers:
 Import responses containing registered credential values are rejected before
 storage. Successful imports preserve the original documents, source location,
 resolved base and digest through the same atomic contract import path as files.
+
+## Postman collection imports
+
+Export the collection from Postman as **Collection v2.1** (v2.0 also works) and
+import the JSON file or its raw URL the same way as an OpenAPI document. The
+format is detected from the file, so no extra flag is needed:
+
+```sh
+bin/reqscope spec import --input ./shop.postman_collection.json --project ./my-api --preview --output json
+```
+
+Reqscope converts the collection to an OpenAPI 3.1 contract on import:
+
+- Each request becomes an operation; folders become tags such as `Users / Admin`.
+- `:id` and `{{storeId}}` path segments become path parameters. A `{{name}}` example still resolves from environment variables.
+- Query entries and headers become parameters. Credential headers and query entries are left to credentials.
+- Raw, urlencoded, form-data, GraphQL and binary bodies become request bodies with examples.
+- Saved example responses become responses. Requests without one get a `default` response.
+- Bearer, basic and API key auth on the collection, folders or requests become security schemes. Other auth types are reported.
+
+Before anything is stored, credential values (auth settings, credential
+headers and query entries, secret variables, credential-named body fields and
+cookies) are replaced with `[REDACTED]`. Script code is removed, because
+Reqscope does not run pre-request or test scripts. The diagnostics list skipped
+scripts, duplicate method and path pairs, unsupported methods and auth, the
+host to set as each environment's base URL, and the variables to define.
+
+The stored source is the sanitized collection, so refresh re-reads the
+collection and keeps endpoint IDs. Contracts imported from Postman are
+read-only in Reqscope: edit the collection in Postman, export it again and
+refresh. Collection v1 is not supported.
 
 ## CLI authoring
 

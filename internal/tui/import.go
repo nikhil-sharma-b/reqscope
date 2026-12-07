@@ -408,10 +408,7 @@ func (f *importFlow) discovered(m *Model, location string, result project.Source
 
 func (f *importFlow) preview(m *Model, spec project.Specification, candidate *project.SourceCandidate, changed bool) {
 	info, _ := spec.Base["info"].(map[string]any)
-	version := "OpenAPI " + spec.Version
-	if spec.Version == "2.0" {
-		version = "Swagger " + spec.Version
-	}
+	version := spec.FormatName()
 	summary, details := importNotes(spec.Diagnostics)
 	if len(f.warnings) > 0 {
 		summary = append(summary, warnStyle.Render("▲ Some discovery resources could not be read."))
