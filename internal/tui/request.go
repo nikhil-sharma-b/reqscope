@@ -914,6 +914,7 @@ func (m *Model) finishSend(msg exchangeMsg) tea.Cmd {
 	msg.cancel()
 	cancelled := m.busy != nil && m.busy.cancelled && msg.result.Status == 0
 	m.busy = nil
+	m.forgetSignInStatus()
 	m.refreshCaseRuns()
 	d := m.drafts[msg.key]
 	if d != nil {

@@ -157,6 +157,8 @@ type Model struct {
 	scenarioPaused    bool
 	// scenario is the scenario run on screen, running or finished.
 	scenario *scenarioRun
+	// signedIn caches each environment's sign-in until something changes it.
+	signedIn map[string]project.SignInStatus
 }
 
 func New(root string, c KeyConfig) (*Model, error) {
@@ -549,6 +551,8 @@ func (m *Model) do(id action) tea.Cmd {
 		return m.openSelection()
 	case actCopy:
 		return m.openCopy()
+	case actSignIn:
+		m.openSignIn("")
 	case actRenameProject:
 		m.renameProject()
 	case actValidateProject:

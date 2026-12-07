@@ -539,6 +539,9 @@ func (m *Model) requestLine(d *draft, width int) []string {
 	if d.naming != nil {
 		state = m.namingSlot(d)
 	}
+	if m.sendsSignIn(d) {
+		state = quiet.Render("signed in · ") + state
+	}
 	if e, found := m.envByID(m.data.activeEnv); found && e.Classification == "production" {
 		state = badStyle.Render("▲ production") + quiet.Render(" · ") + state
 	}

@@ -101,6 +101,9 @@ func (m *Model) requestMenu(d *draft) modal {
 				run: func(m *Model) tea.Cmd { return m.do(actReloadCase) }})
 		}
 	}
+	if m.needsSignIn(d) {
+		c.options = append([]choiceOption{{label: "Sign in…", tag: "  then send again", run: func(m *Model) tea.Cmd { m.openSignIn(""); return nil }}}, c.options...)
+	}
 	c.options = append(c.options, allCommands())
 	return c.open()
 }

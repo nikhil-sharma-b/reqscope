@@ -180,7 +180,7 @@ func (c *Credentials) signInGet(key string, session bool) string {
 	v := c.signIns()
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if value, ok := v.values[key]; ok || session {
+	if value, ok := v.values[key]; ok || session || c.store == nil {
 		return value
 	}
 	value, err := c.store.Get(key)
@@ -192,6 +192,9 @@ func (c *Credentials) signInGet(key string, session bool) string {
 }
 
 func (c *Credentials) signInPut(key, value string, session bool) error {
+	if !session && c.store == nil {
+		return Fail("credential_unavailable", "the system keychain is unavailable; keep the sign-in for this session only")
+	}
 	if !session {
 		if err := c.store.Set(key, value); err != nil {
 			return Fail("credential_unavailable", "the system keychain is unavailable or locked; unlock it, or keep the sign-in for this session only")
@@ -208,7 +211,7 @@ func (c *Credentials) signInDelete(key string, session bool) {
 	if key == "" {
 		return
 	}
-	if !session {
+	if !session && c.store != nil {
 		_ = c.store.Delete(key)
 	}
 	v := c.signIns()
@@ -378,7 +381,9 @@ type SignInAttempt struct {
 	AccessToken  string        `json:"accessToken"`
 	RefreshToken string        `json:"refreshToken,omitempty"`
 	ExpiresIn    string        `json:"expiresIn,omitempty"`
-	env, base    string
+	// ExpiresAt is when the found access token expires, when known.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	env, base string
 	cfg          SignIn
 	details      map[string]any
 	secrets      []string
@@ -419,8 +424,16 @@ func (c *Credentials) TrySignIn(ctx context.Context, root, env string, cfg SignI
 	for i := range fields {
 		fields[i].Preview = c.Sanitize(fields[i].Preview)
 	}
-	return &SignInAttempt{Fields: fields, AccessToken: access, RefreshToken: refresh, ExpiresIn: expires,
-		env: st.envID, base: st.base, cfg: cfg, details: details, secrets: secrets, session: sessionOnly, body: parsed, at: at}, nil
+	attempt := &SignInAttempt{Fields: fields, AccessToken: access, RefreshToken: refresh, ExpiresIn: expires,
+		env: st.envID, base: st.base, cfg: cfg, details: details, secrets: secrets, session: sessionOnly, body: parsed, at: at}
+	if access != "" {
+		found := cfg
+		found.AccessToken, found.RefreshToken, found.ExpiresIn = access, refresh, expires
+		if t, err := c.readTokens(parsed, found, at, false); err == nil {
+			attempt.ExpiresAt = t.expires
+		}
+	}
+	return attempt, nil
 }
 
 // FinishSignIn keeps an attempt's sign-in: choice says where the tokens are,

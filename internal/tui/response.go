@@ -190,6 +190,9 @@ func (m *Model) responseLines(d *draft, width, height int) ([]string, scrollInfo
 	} else if ex.CaseID != "" {
 		head = append(head, warnStyle.Render("Sent with unsaved edits"))
 	}
+	if line := m.signInLine(ex); line != "" {
+		head = append(head, wrapStyled(line, width)...)
+	}
 	switch {
 	case d.headers:
 	case d.view.cut && ex.Truncated:

@@ -1,0 +1,208 @@
+package tui_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/nikhil-sharma-b/reqscope/internal/project"
+	"github.com/nikhil-sharma-b/reqscope/internal/tui"
+)
+
+const shopSpec = `openapi: 3.1.0
+info: {title: Shop, version: '1'}
+paths:
+  /auth/login:
+    post:
+      summary: Log in
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, properties: {email: {type: string, format: email}, password: {type: string}}}
+      responses: {'200': {description: OK}}
+  /auth/refresh:
+    post:
+      summary: Refresh the token
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, properties: {refreshToken: {type: string}}}
+      responses: {'200': {description: OK}}
+  /items:
+    get: {summary: List items, responses: {'200': {description: OK}}}
+`
+
+// shopServer signs in with one password and serves /items to the newest token.
+func shopServer(t *testing.T) (*httptest.Server, func() []string) {
+	var mu sync.Mutex
+	var calls []string
+	issued, valid := 0, ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		var in map[string]string
+		json.NewDecoder(r.Body).Decode(&in)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/auth/login":
+			if in["password"] != "pass-word-1" {
+				w.WriteHeader(401)
+				io.WriteString(w, `{"message":"Wrong email or password"}`)
+				return
+			}
+			issued++
+			valid = "access-token-" + string(rune('0'+issued))
+			json.NewEncoder(w).Encode(map[string]any{"accessToken": valid, "refreshToken": "refresh-token", "expiresIn": 900})
+		case "/items":
+			if r.Header.Get("Authorization") != "Bearer "+valid {
+				w.WriteHeader(401)
+				return
+			}
+			io.WriteString(w, `[]`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server, func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), calls...) }
+}
+
+func shopWorkspace(t *testing.T, url string) string {
+	t.Helper()
+	root := workspace(t, url, "staging", true)
+	file := filepath.Join(t.TempDir(), "shop.yaml")
+	os.WriteFile(file, []byte(shopSpec), 0600)
+	spec, err := project.ImportSpecification(root, file, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := project.Load(root)
+	e, _ := s.Resolve("staging")
+	e.BaseURLs[spec.ModuleID] = url
+	if err := project.SaveEnvironment(root, e.Environment, e.Revision, false, false); err != nil {
+		t.Fatal(err)
+	}
+	review, _ := project.ReviewAccess(root, "staging")
+	if err := project.ApproveAccess(root, review); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func openSignIn(t *testing.T, m *tui.Model) {
+	t.Helper()
+	press(m, ":")
+	typeText(m, "sign in")
+	press(m, "enter")
+}
+
+func TestSignInIsPickRequestTypeDetailsDone(t *testing.T) {
+	server, calls := shopServer(t)
+	root := shopWorkspace(t, server.URL)
+	vault := project.NewCredentials(&memoryStore{values: map[string]string{}})
+	m := newCredentialModel(t, root, vault)
+	openSignIn(t, m)
+	wantScreen(t, m, "Sign in to staging", "Which request signs you in?", "POST /auth/login")
+	if !selected(m, "POST /auth/login") {
+		t.Fatalf("the login request is not suggested first:\n%s", screen(m))
+	}
+	press(m, "enter")
+	wantScreen(t, m, "Email", "Password", "never written to project files")
+	typeText(m, "dev@example.com")
+	press(m, "tab")
+	typeText(m, "wrong-pass")
+	press(m, "enter", "enter")
+	wantScreen(t, m, "Wrong email or password", "Email")
+	press(m, "up", "ctrl+u")
+	typeText(m, "pass-word-1")
+	rejectScreen(t, m, "pass-word-1")
+	press(m, "enter", "enter")
+	wantScreen(t, m, "staging accepted your details", "accessToken", "refreshToken", "POST /auth/refresh", "Nothing is kept until you choose Done")
+	rejectScreen(t, m, "access-token-")
+	if status, _ := vault.SignInStatus(root, "staging"); status.SetUp {
+		t.Fatal("kept before Done")
+	}
+	press(m, "enter")
+	wantScreen(t, m, "Signed in to staging")
+	status, err := vault.SignInStatus(root, "staging")
+	if err != nil || !status.SignedIn || !status.Refresh {
+		t.Fatalf("status = %+v, %v", status, err)
+	}
+	s, _ := project.Load(root)
+	e, _ := s.Resolve("staging")
+	if e.SignIn == nil || e.SignIn.Path != "/auth/login" || e.SignIn.Refresh == nil || e.SignIn.Refresh.Field != "refreshToken" || !e.SignIn.Renew.On401 {
+		t.Fatalf("sign-in = %+v", e.SignIn)
+	}
+	result, err := project.Send(context.Background(), root, "staging", project.RequestDraft{Module: e.SignIn.Module, Method: "GET", URL: "/items"}, project.SendOptions{Credentials: vault, Interactive: true})
+	if err != nil || result.Status != 200 {
+		t.Fatalf("request after sign-in: %+v %v %v", result, err, calls())
+	}
+}
+
+func TestSignInMenuShowsStateAndSignsOut(t *testing.T) {
+	server, _ := shopServer(t)
+	root := shopWorkspace(t, server.URL)
+	vault := project.NewCredentials(&memoryStore{values: map[string]string{}})
+	m := newCredentialModel(t, root, vault)
+	openSignIn(t, m)
+	press(m, "enter")
+	typeText(m, "dev@example.com")
+	press(m, "tab")
+	typeText(m, "pass-word-1")
+	press(m, "enter", "enter", "enter")
+	manageEnvironments(t, m)
+	moveTo(t, m, "staging")
+	press(m, "enter")
+	moveTo(t, m, "Sign-in…")
+	wantScreen(t, m, "signed in · expires in 1")
+	press(m, "enter")
+	wantScreen(t, m, "Sign-in · staging", "POST /auth/login", "kept in the system keychain", "renews after a 401")
+	moveTo(t, m, "Sign out")
+	press(m, "enter")
+	wantScreen(t, m, "Signed out of staging")
+	if status, _ := vault.SignInStatus(root, "staging"); status.SignedIn || !status.Details {
+		t.Fatalf("status = %+v", status)
+	}
+	press(m, "enter")
+	wantScreen(t, m, "Signed out")
+	if !selected(m, "Sign in") {
+		t.Fatalf("signing in again is not first:\n%s", screen(m))
+	}
+	press(m, "enter")
+	if status, _ := vault.SignInStatus(root, "staging"); !status.SignedIn {
+		t.Fatalf("did not sign in again: %+v", status)
+	}
+	press(m, "enter")
+	moveTo(t, m, "Remove sign-in…")
+	press(m, "enter")
+	if !selected(m, "Keep sign-in") {
+		t.Fatal("removing sign-in was selected by default")
+	}
+	press(m, "down", "enter")
+	if status, _ := vault.SignInStatus(root, "staging"); status.SetUp {
+		t.Fatal("sign-in not removed")
+	}
+}
+
+func TestUnauthorizedResponseOffersToSetUpSignIn(t *testing.T) {
+	server, _ := shopServer(t)
+	root := shopWorkspace(t, server.URL)
+	m := newCredentialModel(t, root, project.NewCredentials(&memoryStore{values: map[string]string{}}))
+	press(m, "/")
+	typeText(m, "items")
+	press(m, "enter", "enter", "s")
+	wantScreen(t, m, "401", "Set up sign-in")
+	press(m, ":")
+	if !selected(m, "Sign in…") {
+		t.Fatalf("sign-in is not offered first:\n%s", screen(m))
+	}
+	press(m, "enter")
+	wantScreen(t, m, "Which request signs you in?")
+	_ = strings.Contains
+}
