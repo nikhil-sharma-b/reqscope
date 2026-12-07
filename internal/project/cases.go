@@ -38,7 +38,16 @@ func ValidateCase(c Case) error {
 	if err := c.ComparisonIgnore.Validate(); err != nil {
 		return err
 	}
-	d := c.Request
+	if err := validateStoredRequest(c.Request); err != nil {
+		return err
+	}
+	_, err := decodeValidation(c.Validation)
+	return err
+}
+
+// validateStoredRequest checks a request kept in a project file: a saved
+// request's, or a scenario step's own.
+func validateStoredRequest(d RequestDraft) error {
 	if d.EndpointID != "" && !validID(d.EndpointID) {
 		return Fail("invalid_input", "endpointId must be a UUID")
 	}
@@ -57,8 +66,7 @@ func ValidateCase(c Case) error {
 			return Fail("access_denied", "authentication headers require opaque credential references")
 		}
 	}
-	_, err := decodeValidation(c.Validation)
-	return err
+	return nil
 }
 func cases(root string) ([]CaseResource, error) {
 	if _, err := load(root); err != nil {

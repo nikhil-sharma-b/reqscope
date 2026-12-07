@@ -297,7 +297,9 @@ type signInState struct {
 	base           string
 }
 
-func (st signInState) moved() bool { return st.local.Destination != "" && st.local.Destination != st.base }
+func (st signInState) moved() bool {
+	return st.local.Destination != "" && st.local.Destination != st.base
+}
 
 func loadSignInState(root, env string) (signInState, error) {
 	var st signInState
@@ -384,12 +386,12 @@ type SignInAttempt struct {
 	// ExpiresAt is when the found access token expires, when known.
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 	env, base string
-	cfg          SignIn
-	details      map[string]any
-	secrets      []string
-	session      bool
-	body         any
-	at           time.Time
+	cfg       SignIn
+	details   map[string]any
+	secrets   []string
+	session   bool
+	body      any
+	at        time.Time
 }
 
 // TrySignIn sends details to the sign-in request cfg names (its module,
@@ -1197,7 +1199,9 @@ func signInPointers(e Environment, body any, method, destination string) []strin
 	if base == "" {
 		return nil
 	}
-	is := func(m, path string) bool { return strings.EqualFold(m, method) && base+path == strings.TrimRight(destination, "/") }
+	is := func(m, path string) bool {
+		return strings.EqualFold(m, method) && base+path == strings.TrimRight(destination, "/")
+	}
 	if !is(cfg.Method, cfg.Path) && (cfg.Refresh == nil || !is(cfg.Refresh.Method, cfg.Refresh.Path)) {
 		return nil
 	}

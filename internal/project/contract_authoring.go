@@ -252,11 +252,49 @@ func EditContract(root, kind, action string, edit ContractEdit, preview bool, cr
 			return Fail("invalid_input", "reassignTo is only available for endpoint deletion")
 		}
 		for _, flow := range flows {
-			for _, step := range flow.Steps {
-				if affected[step.CaseID] {
-					result.Scenarios = append(result.Scenarios, flow)
-					break
+			hit, moved := false, false
+			for i, step := range flow.Steps {
+				if step.Request == nil {
+					hit = hit || affected[step.CaseID]
+					continue
 				}
+				old, exists := oldByID[step.Request.EndpointID]
+				if !exists {
+					continue
+				}
+				next, present := newByID[old.ID]
+				if present && reflect.DeepEqual(old.Operation, next.Operation) && reflect.DeepEqual(old.PathInputs, next.PathInputs) && reflect.DeepEqual(old.Context, next.Context) {
+					continue
+				}
+				hit = true
+				if present {
+					continue
+				}
+				replacement, ok := newByID[edit.ReassignTo]
+				if !ok {
+					if !preview {
+						return Fail("invalid_input", "endpoint is used by a step of scenario %s; preview impact and select reassignTo", flow.ID)
+					}
+					continue
+				}
+				if replacement.ModuleID != old.ModuleID {
+					return Fail("access_denied", "reassignment must remain in the source module")
+				}
+				request := CloneDraft(*step.Request)
+				request.EndpointID = replacement.ID
+				flow.Steps = append([]ScenarioStep(nil), flow.Steps...)
+				flow.Steps[i].Request = &request
+				moved = true
+			}
+			if moved {
+				b, e := yaml.Marshal(flow.Scenario)
+				if e != nil {
+					return e
+				}
+				changes = append(changes, Change{Path: "scenarios/" + flow.ID + ".yaml", ExpectedRevision: flow.Revision, Content: b})
+			}
+			if hit {
+				result.Scenarios = append(result.Scenarios, flow)
 			}
 		}
 		for id, ep := range oldByID {

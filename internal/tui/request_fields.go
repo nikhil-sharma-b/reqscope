@@ -499,6 +499,9 @@ func (m *Model) draftSource(d *draft) string {
 	if d.fromHistory != "" && d.caseRes == nil {
 		return d.fromHistory
 	}
+	if d.step != nil {
+		return fmt.Sprintf("step %d of %s", d.stepNumber(), d.step.editor.s.Name)
+	}
 	r := d.request
 	ep, linked := m.data.endpoints[r.EndpointID]
 	switch {
@@ -514,6 +517,9 @@ func (m *Model) draftSource(d *draft) string {
 
 // state is the request line's right end: whether the draft is saved.
 func (d *draft) state() string {
+	if d.step != nil {
+		return quiet.Render("kept in " + d.step.editor.s.Name)
+	}
 	if d.caseRes == nil {
 		return quiet.Render("unsaved")
 	}

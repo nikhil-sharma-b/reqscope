@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
@@ -30,19 +32,22 @@ func TestScenarioBuiltByKeysReorderedAndChecked(t *testing.T) {
 	typeText(m, "Adopt a pet")
 	press(m, "enter")
 	// Naming opens the picker straight away.
-	wantScreen(t, m, "Add step", "Pick a saved request", "GET /pets/{{petId}}")
-	moveTo(t, m, "Find pet")
+	wantScreen(t, m, "Add step", "Pick what the step sends", "saved request · GET /pets/{{petId}}")
+	typeText(m, "find pet")
 	press(m, "enter")
 	wantScreen(t, m, "Adopt a pet", "1 step", "Find pet", "Saved")
 	press(m, "enter")
 	wantScreen(t, m, "It runs after step 1")
-	moveTo(t, m, "Add a pet")
+	typeText(m, "add a pet")
 	press(m, "enter")
 	wantScreen(t, m, "2 steps")
 
 	// Step 2 passes petId, which step 1 uses before it is set.
 	press(m, "g")
 	moveTo(t, m, "Add a pet")
+	press(m, "enter")
+	wantScreen(t, m, "Edit the request", "saved request cases/")
+	moveTo(t, m, "Pass a value to later steps…")
 	press(m, "enter")
 	wantScreen(t, m, "Pass to later steps", "{{name}}")
 	typeText(m, "petId")
@@ -158,4 +163,60 @@ func TestScenarioDeleteIsAChoiceWithKeepSelected(t *testing.T) {
 		t.Fatal("not deleted")
 	}
 	wantScreen(t, m, "No scenarios yet")
+}
+
+const petSpec = `openapi: 3.0.3
+info: {title: Pets, version: '1'}
+paths:
+  /pets:
+    post:
+      summary: Add a pet
+      requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}}}}}}
+      responses: {'201': {description: Created}}
+  /pets/{petId}:
+    get:
+      summary: Read a pet
+      parameters: [{name: petId, in: path, required: true, schema: {type: string}}]
+      responses: {'200': {description: OK}}
+`
+
+func TestScenarioStepFromAnEndpointNeedsNoSavedRequest(t *testing.T) {
+	root := workspace(t, "http://127.0.0.1:1", "staging", true)
+	file := filepath.Join(t.TempDir(), "pets.yaml")
+	os.WriteFile(file, []byte(petSpec), 0600)
+	spec, err := project.ImportSpecification(root, file, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(t, root, 160, 50)
+	press(m, "3", "enter")
+	typeText(m, "Adopt")
+	press(m, "enter")
+	wantScreen(t, m, "Add step", "POST    /pets", "Add a pet", "GET     /pets/{petId}", "Read a pet")
+	typeText(m, "read")
+	press(m, "enter")
+	wantScreen(t, m, "1 step", "Read a pet", "/pets/{petId}")
+	saved := scenarioByName(t, root, "Adopt")
+	if st := saved.Steps[0]; st.CaseID != "" || st.Request == nil || st.Name != "Read a pet" || st.Request.EndpointID == "" {
+		t.Fatalf("%+v", saved.Steps)
+	}
+	if cases, _ := project.Cases(root); len(cases) != 0 {
+		t.Fatalf("a saved request was made: %+v", cases)
+	}
+
+	// Its request opens in the request screen; changes go into the scenario.
+	press(m, "g", "enter")
+	wantScreen(t, m, "Edit the request", "kept in this scenario")
+	press(m, "enter")
+	wantScreen(t, m, "step 1 of Adopt", "kept in Adopt", "petId")
+	moveTo(t, m, "required")
+	press(m, "enter")
+	typeText(m, "7")
+	press(m, "enter")
+	if st := scenarioByName(t, root, "Adopt").Steps[0]; st.Request.Path["petId"] != "7" {
+		t.Fatalf("change not kept: %+v", st.Request)
+	}
+	press(m, "esc")
+	wantScreen(t, m, "Adopt", "1 step", "Add step…", "Steps run top to bottom")
+	_ = spec
 }

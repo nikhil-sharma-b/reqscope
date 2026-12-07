@@ -22,16 +22,16 @@ import (
 // authServer is an API with a sign-in, a refresh and one protected route.
 // Each sign-in and refresh issues the next token; only the newest works.
 type authServer struct {
-	mu       sync.Mutex
-	server   *httptest.Server
-	issued   int
-	valid    string
-	refresh  string
-	expires  any
-	calls    []string
-	auth     []string
+	mu          sync.Mutex
+	server      *httptest.Server
+	issued      int
+	valid       string
+	refresh     string
+	expires     any
+	calls       []string
+	auth        []string
 	failRefresh bool
-	body     func(access, refresh string) map[string]any
+	body        func(access, refresh string) map[string]any
 }
 
 func newAuthServer(t *testing.T) *authServer {
@@ -399,10 +399,12 @@ func TestSignInFindsNestedTokensAndJWTExpiry(t *testing.T) {
 		claims, _ := json.Marshal(map[string]any{"exp": exp, "n": n})
 		return "eyJhbGciOiJIUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(claims) + ".signature"
 	}
-	a.with(func() { a.body = func(access, refresh string) map[string]any {
-		a.valid = jwt(a.issued)
-		return map[string]any{"data": map[string]any{"tokens": map[string]any{"access_token": a.valid, "refresh_token": refresh}}, "token_type": "Bearer"}
-	} })
+	a.with(func() {
+		a.body = func(access, refresh string) map[string]any {
+			a.valid = jwt(a.issued)
+			return map[string]any{"data": map[string]any{"tokens": map[string]any{"access_token": a.valid, "refresh_token": refresh}}, "token_type": "Bearer"}
+		}
+	})
 	root := requestWorkspace(t, a.server.URL)
 	vault := project.NewCredentials(&credentialStore{values: map[string]string{}})
 	attempt, err := vault.TrySignIn(context.Background(), root, "staging", project.SignIn{Module: "api", Method: "POST", Path: "/auth/login"},
