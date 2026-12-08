@@ -18,9 +18,14 @@ type ScenarioBinding struct {
 	StepID  string `json:"stepId" yaml:"stepId"`
 	Extract string `json:"extract" yaml:"extract"`
 }
+
+// A step sends a saved request (caseId) or its own request, made from an
+// endpoint and kept in the scenario file.
 type ScenarioStep struct {
 	ID             string                      `json:"id" yaml:"id"`
-	CaseID         string                      `json:"caseId" yaml:"caseId"`
+	Name           string                      `json:"name,omitempty" yaml:"name,omitempty"`
+	CaseID         string                      `json:"caseId,omitempty" yaml:"caseId,omitempty"`
+	Request        *RequestDraft               `json:"request,omitempty" yaml:"request,omitempty"`
 	Overrides      map[string]string           `json:"overrides,omitempty" yaml:"overrides,omitempty"`
 	SecretExtracts map[string]SecretExtraction `json:"secretExtracts,omitempty" yaml:"secretExtracts,omitempty"`
 	Extracts       map[string]string           `json:"extracts,omitempty" yaml:"extracts,omitempty"`
@@ -43,8 +48,16 @@ func ValidateScenario(s Scenario) error {
 	}
 	seen := map[string]ScenarioStep{}
 	for _, step := range s.Steps {
-		if strings.TrimSpace(step.ID) == "" || !validID(step.CaseID) {
-			return Fail("invalid_input", "steps require a unique id and caseId; nested scenarios, loops and scripts are unsupported")
+		if strings.TrimSpace(step.ID) == "" || (step.Request == nil) == (step.CaseID == "") || step.CaseID != "" && !validID(step.CaseID) {
+			return Fail("invalid_input", "steps require a unique id and either a caseId or their own request; nested scenarios, loops and scripts are unsupported")
+		}
+		if step.Request != nil {
+			if strings.TrimSpace(step.Name) == "" {
+				return Fail("invalid_input", "a step with its own request needs a name")
+			}
+			if err := validateStoredRequest(*step.Request); err != nil {
+				return err
+			}
 		}
 		if _, ok := seen[step.ID]; ok {
 			return Fail("invalid_input", "duplicate scenario step id")
@@ -157,6 +170,9 @@ func GetScenario(root, selector string) (ScenarioResource, error) {
 }
 func validateScenarioCases(s Scenario, items []CaseResource) error {
 	for _, step := range s.Steps {
+		if step.Request != nil {
+			continue
+		}
 		if _, err := resolveCase(items, step.CaseID); err != nil {
 			return Fail("not_found", "scenario step references a missing case")
 		}
@@ -243,8 +259,8 @@ func SnapshotScenario(root, selector string) (run *ScenarioRun, err error) {
 		}
 		run = &ScenarioRun{resource: s}
 		for _, step := range s.Steps {
-			c, _ := resolveCase(cs, step.CaseID)
-			input := scenarioInput{step: step, source: c}
+			input := scenarioInput{step: step, source: step.source(cs)}
+			c := input.source
 			if c.Request.EndpointID != "" {
 				for _, spec := range specs {
 					for _, ep := range spec.Endpoints {
@@ -264,6 +280,18 @@ func SnapshotScenario(root, selector string) (run *ScenarioRun, err error) {
 	})
 	return
 }
+
+// source is what a step sends: its saved request, or its own request as an
+// unsaved one whose revision is its content.
+func (step ScenarioStep) source(cs []CaseResource) CaseResource {
+	if step.Request == nil {
+		c, _ := resolveCase(cs, step.CaseID)
+		return c
+	}
+	b, _ := json.Marshal(step.Request)
+	return CaseResource{Case: Case{Name: step.Name, Request: CloneDraft(*step.Request)}, Revision: Digest(b)}
+}
+
 func CheckScenario(root, selector string) (ScenarioResource, error) {
 	run, err := SnapshotScenario(root, selector)
 	if err != nil {

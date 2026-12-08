@@ -157,6 +157,8 @@ type Model struct {
 	scenarioPaused    bool
 	// scenario is the scenario run on screen, running or finished.
 	scenario *scenarioRun
+	// signedIn caches each environment's sign-in until something changes it.
+	signedIn map[string]project.SignInStatus
 }
 
 func New(root string, c KeyConfig) (*Model, error) {
@@ -312,11 +314,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		m.paste(msg.Content)
 	case tea.KeyPressMsg:
-		return m, m.keyPress(msg)
+		cmd := m.keyPress(msg)
+		m.keepStep()
+		return m, cmd
 	case exchangeMsg:
 		return m, m.finishSend(msg)
 	case editorFinishedMsg:
-		return m, m.editorFinished(msg)
+		cmd := m.editorFinished(msg)
+		m.keepStep()
+		return m, cmd
 	case scenarioPromptMsg:
 		return m, m.confirmScenarioSend(msg.request)
 	case scenarioProgressMsg:
@@ -458,8 +464,14 @@ func (m *Model) back() tea.Cmd {
 	case m.rightFocused():
 		m.focusPane(false)
 	case m.screen == requestScreen:
-		if d := m.req; d != nil && d.dirty() {
-			m.askLeave(d, func(m *Model) tea.Cmd { m.screen = browseScreen; return nil })
+		d := m.req
+		m.keepStep()
+		if d != nil && d.dirty() {
+			m.askLeave(d, func(m *Model) tea.Cmd { m.leaveForScenario(d); return nil })
+			return nil
+		}
+		if d != nil && d.returnTo != nil {
+			m.leaveForScenario(d)
 			return nil
 		}
 		m.screen = browseScreen
@@ -549,6 +561,8 @@ func (m *Model) do(id action) tea.Cmd {
 		return m.openSelection()
 	case actCopy:
 		return m.openCopy()
+	case actSignIn:
+		m.openSignIn("")
 	case actRenameProject:
 		m.renameProject()
 	case actValidateProject:

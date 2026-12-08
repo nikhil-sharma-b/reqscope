@@ -24,8 +24,12 @@ import (
 // Drafts live for the session, one per endpoint or saved request, so moving
 // between endpoints never throws away what was typed.
 type draft struct {
-	key         string
-	request     project.RequestDraft
+	key     string
+	request project.RequestDraft
+	// step is set for a scenario step's own request; returnTo is the
+	// scenario editor to go back to.
+	step        *stepRef
+	returnTo    *scenarioEditor
 	guided      []project.GuidedField
 	caseRes     *project.CaseResource
 	caseEdits   *project.Case
@@ -768,6 +772,7 @@ func (m *Model) show(d *draft) {
 
 func (m *Model) openCase(c project.CaseResource) *draft {
 	d := m.caseDraft(c)
+	d.returnTo = nil
 	m.show(d)
 	return d
 }
@@ -914,6 +919,7 @@ func (m *Model) finishSend(msg exchangeMsg) tea.Cmd {
 	msg.cancel()
 	cancelled := m.busy != nil && m.busy.cancelled && msg.result.Status == 0
 	m.busy = nil
+	m.forgetSignInStatus()
 	m.refreshCaseRuns()
 	d := m.drafts[msg.key]
 	if d != nil {
@@ -973,6 +979,10 @@ func (m *Model) finishSend(msg exchangeMsg) tea.Cmd {
 // save writes a saved request. A new one is named first; one used by
 // scenarios says so before it changes under them.
 func (m *Model) save(d *draft, asNew bool) tea.Cmd {
+	if d.step != nil && !asNew {
+		m.keepStep()
+		return nil
+	}
 	if d.caseRes == nil || asNew {
 		m.startNaming(d)
 		return nil

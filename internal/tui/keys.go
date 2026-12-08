@@ -59,6 +59,7 @@ const (
 	actRetention, actPrune, actAttachRun, actReloadCase              action = "history-retention", "prune-history", "attach-run", "reload-case"
 	actClearRequest, actCancel, actSaveAsNew                         action = "clear-request", "cancel", "save-as-new"
 	actExpand, actFollowRef                                          action = "expand", "open-schema"
+	actSignIn                                                        action = "sign-in"
 )
 
 type actionDef struct {
@@ -138,6 +139,7 @@ func actionTable() []actionDef {
 		{actCopy, "copy", "Copy the URL, path, curl, body or headers…", []string{"y"}, []scope{scopeEndpoints, scopeSaved, scopeHistory, scopeRequest}, 0},
 		{actHeaders, "headers", "Show the response headers or the body", []string{"enter", "H"}, []scope{scopeResponse}, 5},
 
+		{actSignIn, "", "Sign in…", nil, []scope{scopeCommand}, 0},
 		{actRenameProject, "", "Rename the project", nil, []scope{scopeCommand}, 0},
 		{actValidateProject, "", "Check the project files", nil, []scope{scopeCommand}, 0},
 		{actReloadProject, "", "Reload the project files", nil, []scope{scopeCommand}, 0},

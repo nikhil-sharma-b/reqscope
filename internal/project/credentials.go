@@ -49,6 +49,8 @@ type localCredential struct {
 	Destinations []CredentialBinding `json:"destinations,omitempty"`
 	Key          string              `json:"key"`
 	Session      bool                `json:"session"`
+	// signIn marks the environment's sign-in token as a send used it.
+	signIn bool
 }
 type SecretState struct {
 	Name        string            `json:"name"`
@@ -68,6 +70,7 @@ type Credentials struct {
 	// forms holds each credential's output forms by key, to name one that
 	// comes back in a response.
 	forms map[string][]string
+	vault *signInVault
 }
 
 func NewCredentials(store CredentialStore) *Credentials {
@@ -680,6 +683,9 @@ func (c *Credentials) Refresh(root string) error {
 		c.mu.Lock()
 		c.rememberValue(item, v)
 		c.mu.Unlock()
+	}
+	for _, l := range a.SignIns {
+		c.registerSignIn(l)
 	}
 	return nil
 }

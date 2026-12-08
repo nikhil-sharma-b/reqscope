@@ -75,9 +75,9 @@ func (m *Model) runScenario(s project.ScenarioResource, from *again) tea.Cmd {
 	run := &scenarioRun{scenario: snapshot.Scenario(), env: m.activeEnvName(), started: time.Now()}
 	for _, step := range run.scenario.Steps {
 		row := runStep{id: step.ID, state: "waiting"}
-		if c, ok := m.caseByID(step.CaseID); ok {
-			row.method, row.path = m.caseRoute(c.Request)
-			row.name = c.Name
+		if name, r, ok := m.stepRequest(step); ok {
+			row.method, row.path = m.caseRoute(r)
+			row.name = name
 		}
 		run.steps = append(run.steps, row)
 	}

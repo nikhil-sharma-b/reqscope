@@ -70,7 +70,14 @@ func (m *Model) requestMenu(d *draft) modal {
 	method, _ := m.caseRoute(d.request)
 	_, linked := m.data.endpoints[d.request.EndpointID]
 	c := &choiceModal{title: method + " " + m.filledPath(d), other: searchCommands}
-	if d.caseRes == nil {
+	if d.step != nil {
+		c.lines = []string{quiet.Render(fmt.Sprintf("Step %d of %s · changes are kept as you make them", d.stepNumber(), d.step.editor.s.Name))}
+		c.options = []choiceOption{{label: "Back to the scenario", meta: "esc", run: func(m *Model) tea.Cmd { return m.back() }}}
+		if linked {
+			c.options = append(c.options, choiceOption{label: "Reset to contract", consequence: "clears your edits", destructive: true,
+				run: func(m *Model) tea.Cmd { return m.do(actClearRequest) }})
+		}
+	} else if d.caseRes == nil {
 		subtitle, where := "Unsaved new request", "  adds it to the project"
 		reset := choiceOption{label: "Clear the request", consequence: "clears your edits", destructive: true,
 			run: func(m *Model) tea.Cmd { return m.do(actClearRequest) }}
@@ -100,6 +107,9 @@ func (m *Model) requestMenu(d *draft) modal {
 			c.options = append(c.options, choiceOption{label: "Discard changes", consequence: lostEdits(len(m.changes(d))), destructive: true,
 				run: func(m *Model) tea.Cmd { return m.do(actReloadCase) }})
 		}
+	}
+	if m.needsSignIn(d) {
+		c.options = append([]choiceOption{{label: "Sign in…", tag: "  then send again", run: func(m *Model) tea.Cmd { m.openSignIn(""); return nil }}}, c.options...)
 	}
 	c.options = append(c.options, allCommands())
 	return c.open()

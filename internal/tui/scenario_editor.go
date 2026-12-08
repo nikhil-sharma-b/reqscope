@@ -14,7 +14,7 @@ import (
 	"github.com/nikhil-sharma-b/reqscope/internal/project"
 )
 
-// scenarioEditor builds a scenario from saved requests (P3–P6). Every change
+// scenarioEditor builds a scenario from endpoints and saved requests (P3–P6). Every change
 // is saved straight away once the scenario has a step; values pass by name,
 // and the bindings a run needs are worked out from who sets and uses them.
 type scenarioEditor struct {
@@ -37,7 +37,7 @@ func (m *Model) newScenario() {
 		return
 	}
 	m.modal = &promptModal{title: "New scenario", label: "create", input: newInput("", "Name"),
-		note: []string{"A scenario runs saved requests in order and passes values between them."},
+		note: []string{"A scenario sends requests in order and passes values between them."},
 		submit: func(m *Model, name string) (tea.Cmd, error) {
 			name = strings.TrimSpace(name)
 			if name == "" {
@@ -111,8 +111,8 @@ func (m *Model) normalizeSteps(steps []project.ScenarioStep) []project.ScenarioS
 		st := out[i]
 		bindings := map[string]project.ScenarioBinding{}
 		var names []string
-		if c, ok := m.caseByID(st.CaseID); ok {
-			names = templateNames(c.Request)
+		if _, r, ok := m.stepRequest(st); ok {
+			names = templateNames(r)
 		}
 		earlier := func(stepID, extract string) bool {
 			for j := 0; j < i; j++ {
@@ -163,8 +163,8 @@ func (m *Model) stepUses(steps []project.ScenarioStep, i int) []stepUse {
 		}
 	}
 	used := map[string]bool{}
-	if c, ok := m.caseByID(steps[i].CaseID); ok {
-		for _, n := range templateNames(c.Request) {
+	if _, r, ok := m.stepRequest(steps[i]); ok {
+		for _, n := range templateNames(r) {
 			if set[n] {
 				used[n] = true
 			}
@@ -181,12 +181,13 @@ func (m *Model) stepUses(steps []project.ScenarioStep, i int) []stepUse {
 	return out
 }
 
+// displayPointer names a place in a response as people read it: id,
+// owner.name, items[0].id.
 func displayPointer(p string) string {
 	if p == "" {
-		return "$"
+		return "the whole response"
 	}
 	var b strings.Builder
-	b.WriteString("$")
 	for _, seg := range strings.Split(strings.TrimPrefix(p, "/"), "/") {
 		seg = strings.NewReplacer("~1", "/", "~0", "~").Replace(seg)
 		if strings.ContainsAny(seg, ".[] ") {
@@ -195,19 +196,23 @@ func displayPointer(p string) string {
 		if _, err := strconv.Atoi(seg); err == nil {
 			b.WriteString("[" + seg + "]")
 		} else {
-			b.WriteString("." + seg)
+			if b.Len() > 0 {
+				b.WriteString(".")
+			}
+			b.WriteString(seg)
 		}
 	}
 	return b.String()
 }
 
-// toPointer reads $.a.b[0] or a JSON Pointer such as /a/b/0.
+// toPointer reads id, owner.name, items[0].id, $.id or a JSON Pointer such
+// as /items/0/id.
 func toPointer(s string) string {
 	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "$") {
+	if strings.HasPrefix(s, "/") {
 		return s
 	}
-	s = strings.NewReplacer("[", ".", "]", "").Replace(strings.TrimPrefix(s, "$"))
+	s = strings.NewReplacer("[", ".", "]", "").Replace(strings.TrimPrefix(strings.TrimPrefix(s, "$"), "."))
 	var segs []string
 	for _, seg := range strings.Split(s, ".") {
 		if seg != "" {
@@ -220,9 +225,11 @@ func toPointer(s string) string {
 	return "/" + strings.Join(segs, "/")
 }
 
-// saveScenarioDraft writes the scenario once it has a step.
-func (m *Model) saveScenarioDraft() error {
-	e := m.scen
+// saveScenarioDraft writes the scenario in the editor once it has a step.
+func (m *Model) saveScenarioDraft() error { return m.saveScenario(m.scen) }
+
+// saveScenario writes an editor's scenario once it has a step.
+func (m *Model) saveScenario(e *scenarioEditor) error {
 	e.s.Steps = m.normalizeSteps(e.s.Steps)
 	if len(e.s.Steps) == 0 {
 		return nil
@@ -332,38 +339,6 @@ func (e *scenarioEditor) move(by int) {
 	e.moving, e.cursor = to, to
 }
 
-// stepPicker adds a saved request as the last step (P5), grouped by endpoint.
-func (m *Model) stepPicker() {
-	e := m.scen
-	if len(m.data.cases) == 0 {
-		m.say("Save a request first. Only saved requests can be steps.")
-		return
-	}
-	cases := slices.Clone(m.data.cases)
-	route := func(c project.CaseResource) string {
-		method, path := m.caseRoute(c.Request)
-		return method + " " + path
-	}
-	sort.SliceStable(cases, func(i, j int) bool {
-		if a, b := route(cases[i]), route(cases[j]); a != b {
-			return a < b
-		}
-		return cases[i].Name < cases[j].Name
-	})
-	where := "It runs first."
-	if n := len(e.s.Steps); n > 0 {
-		where = fmt.Sprintf("It runs after step %d.", n)
-	}
-	c := &choiceModal{title: "Add step", lines: []string{"Pick a saved request. " + where},
-		below:      []string{quiet.Render("Only saved requests can be steps. Save one from a request with " + m.keyName(actPalette) + ".")},
-		enterLabel: "add"}
-	for i, cs := range cases {
-		c.options = append(c.options, choiceOption{label: cs.Name, meta: route(cs), gap: i > 0 && route(cases[i-1]) != route(cs),
-			run: func(m *Model) tea.Cmd { m.addStep(cs); return nil }})
-	}
-	m.modal = c.open()
-}
-
 func stepSlug(name string) string {
 	var b strings.Builder
 	dash := false
@@ -382,50 +357,9 @@ func stepSlug(name string) string {
 	return "step"
 }
 
-func (m *Model) addStep(c project.CaseResource) {
-	e := m.scen
-	id := stepSlug(c.Name)
-	taken := func(id string) bool {
-		return slices.ContainsFunc(e.s.Steps, func(st project.ScenarioStep) bool { return st.ID == id })
-	}
-	for n := 2; taken(id); n++ {
-		id = fmt.Sprintf("%s-%d", stepSlug(c.Name), n)
-	}
-	e.s.Steps = append(e.s.Steps, project.ScenarioStep{ID: id, CaseID: c.ID})
-	e.cursor = len(e.s.Steps)
-	if err := m.saveScenarioDraft(); err != nil {
-		e.s.Steps = e.s.Steps[:len(e.s.Steps)-1]
-		m.fail(err)
-	}
-}
-
 func (m *Model) stepTitle(i int) string {
-	st := m.scen.s.Steps[i]
-	name := "missing saved request"
-	if c, ok := m.caseByID(st.CaseID); ok {
-		name = c.Name
-	}
+	name, _, _ := m.stepRequest(m.scen.s.Steps[i])
 	return fmt.Sprintf("Step %d · %s", i+1, name)
-}
-
-// openStep goes straight to passing a value when the step passes none yet.
-func (m *Model) openStep(i int) {
-	st := m.scen.s.Steps[i]
-	if len(st.Extracts) == 0 {
-		m.valueForm(i, "")
-		return
-	}
-	c := &choiceModal{title: m.stepTitle(i)}
-	if cs, ok := m.caseByID(st.CaseID); ok {
-		c.lines = []string{quiet.Render(m.routeName(cs.Request) + " · " + caseFile(cs.ID))}
-	}
-	for _, name := range sortedKeys(st.Extracts) {
-		c.options = append(c.options, choiceOption{label: name + " ← " + displayPointer(st.Extracts[name]), tag: "  passed to later steps",
-			run: func(m *Model) tea.Cmd { m.valueForm(i, name); return nil }})
-	}
-	c.options = append(c.options,
-		choiceOption{label: "Pass another value…", run: func(m *Model) tea.Cmd { m.valueForm(i, ""); return nil }})
-	m.modal = c.open()
 }
 
 // valueForm passes a value from the step's response to later steps (P6).
@@ -436,14 +370,14 @@ func (m *Model) valueForm(i int, name string) {
 		from = displayPointer(st.Extracts[name])
 	}
 	note := []string{}
-	if cs, ok := m.caseByID(st.CaseID); ok {
-		note = append(note, quiet.Render(m.routeName(cs.Request)+" · "+caseFile(cs.ID)), "")
+	if where := m.stepWhere(st); where != "" {
+		note = append(note, quiet.Render(where), "")
 	}
-	note = append(note, section("Pass to later steps"), quiet.Render("Later steps write {{name}} in a path, query, header or body."))
+	note = append(note, section("Pass to later steps"), quiet.Render("Where the value is in the response, such as id or items[0].id."))
 	m.modal = &formModal{title: m.stepTitle(i), label: "save", note: note,
 		fields: []*formField{
 			{label: "Name", input: newInput(name, "petId")},
-			{label: "From", input: newInput(from, "$.id"), note: "response body"},
+			{label: "From", input: newInput(from, "id"), note: "response body"},
 		},
 		submit: func(m *Model, f *formModal) (tea.Cmd, error) {
 			next := strings.TrimSpace(f.fields[0].value())
@@ -592,7 +526,7 @@ func (m *Model) scenarioProblems(s project.Scenario, saved bool) []scenarioProbl
 	steps := m.normalizeSteps(s.Steps)
 	var out []scenarioProblem
 	for i, st := range steps {
-		if _, ok := m.caseByID(st.CaseID); !ok {
+		if _, _, ok := m.stepRequest(st); !ok {
 			out = append(out, scenarioProblem{text: fmt.Sprintf("Step %d's saved request is missing", i+1), fix: "Remove the step, or restore the saved request.", step: i})
 			continue
 		}
@@ -623,8 +557,8 @@ func (m *Model) scenarioProblems(s project.Scenario, saved bool) []scenarioProbl
 	}
 	if !approved {
 		fix := ""
-		if c, ok := m.caseByID(steps[login].CaseID); ok {
-			fix = m.routeName(c.Request) + " keeps a protected value for later steps."
+		if _, r, ok := m.stepRequest(steps[login]); ok {
+			fix = m.routeName(r) + " keeps a protected value for later steps."
 		}
 		out = append(out, scenarioProblem{text: fmt.Sprintf("Step %d logs in to %s and needs approval", login+1, m.envName(m.data.activeEnv)), fix: fix, warn: true, step: login, approve: true})
 	}
@@ -734,11 +668,11 @@ func (m *Model) scenarioEditorView(width, height int) []string {
 		pathW, nameW = max(12, w/5), max(12, w/5)
 	}
 	for i, st := range normalized {
-		method, path, name := "", "", "missing saved request"
-		if c, ok := m.caseByID(st.CaseID); ok {
-			method, path = m.caseRoute(c.Request)
+		name, r, ok := m.stepRequest(st)
+		method, path := "", ""
+		if ok {
+			method, path = m.caseRoute(r)
 			path, _, _ = strings.Cut(path, "?")
-			name = c.Name
 		}
 		gutter := "  "
 		selected := i == e.cursor
@@ -758,7 +692,7 @@ func (m *Model) scenarioEditorView(width, height int) []string {
 			} else if x, ok := st.SecretExtracts[n]; ok {
 				from = " ← " + displayPointer(x.Pointer) + " (protected)"
 			}
-			notes = append(notes, sp("sets  ", accent), plain(n+from+"  "))
+			notes = append(notes, sp("passes  ", accent), plain(n+from+"  "))
 		}
 		for _, u := range m.stepUses(normalized, i) {
 			text, style := u.name, lipglossPlain
@@ -780,6 +714,9 @@ func (m *Model) scenarioEditorView(width, height int) []string {
 	if values := m.valueLines(normalized, w); len(values) > 0 {
 		lines = append(lines, "", section("Values passed between steps"))
 		lines = append(lines, values...)
+	}
+	if login := slices.IndexFunc(steps, func(st project.ScenarioStep) bool { return len(st.SecretExtracts) > 0 }); login >= 0 {
+		lines = append(lines, "", clip(fmt.Sprintf("Step %d logs in. Sign-in can replace it: open the step and choose Use sign-in instead.", login+1), w))
 	}
 	lines = append(lines, "", quiet.Render(clip("Steps run top to bottom. A value can only be used after the step that sets it.", w)))
 	for i := range lines {
@@ -820,9 +757,9 @@ func (m *Model) valueLines(steps []project.ScenarioStep, width int) []string {
 			}
 			from := ""
 			if p, ok := st.Extracts[n]; ok {
-				from = " from " + displayPointer(p)
+				from = "'s " + displayPointer(p)
 			} else if x, ok := st.SecretExtracts[n]; ok {
-				from = " from " + displayPointer(x.Pointer)
+				from = "'s " + displayPointer(x.Pointer)
 			}
 			values[n].set = append(values[n].set, fmt.Sprintf("step %d%s", i+1, from))
 		}
@@ -837,9 +774,9 @@ func (m *Model) valueLines(steps []project.ScenarioStep, width int) []string {
 	var out []string
 	for _, n := range sortedKeys(values) {
 		v := values[n]
-		text := "set by " + strings.Join(v.set, ", ")
+		text := "from " + strings.Join(v.set, ", ")
 		if len(v.used) > 0 {
-			text += " · used by " + strings.Join(v.used, ", ")
+			text += " · used by step " + strings.Join(v.used, ", ")
 		} else {
 			text += " · not used yet"
 		}
@@ -885,11 +822,11 @@ func (m *Model) scenarioStepLines(s project.Scenario, width int) []string {
 	var lines []string
 	pathW := min(24, max(12, width/3))
 	for i, st := range s.Steps {
-		method, path, name := "", "", "missing saved request"
-		if c, ok := m.caseByID(st.CaseID); ok {
-			method, path = m.caseRoute(c.Request)
+		name, r, ok := m.stepRequest(st)
+		method, path := "", ""
+		if ok {
+			method, path = m.caseRoute(r)
 			path, _, _ = strings.Cut(path, "?")
-			name = c.Name
 		}
 		lines = append(lines, row([]span{sp(fmt.Sprintf("  %2d  ", i+1), quiet), sp(pad(method, 8), methodStyle(method)),
 			plain(pad(clip(path, pathW-1), pathW)), plain(name)}, width, false))

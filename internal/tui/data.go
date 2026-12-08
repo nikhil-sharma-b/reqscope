@@ -166,6 +166,7 @@ func (m *Model) applyLoad(msg loadedMsg) {
 	}
 	m.data.fp = msg.fp
 	if msg.snapshot != nil {
+		m.forgetSignInStatus()
 		m.data.snapshot = *msg.snapshot
 		if m.data.activeEnv != "" {
 			if _, err := m.data.snapshot.Resolve(m.data.activeEnv); err != nil {
