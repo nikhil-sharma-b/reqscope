@@ -153,7 +153,7 @@ type welcome struct {
 func (m *Model) showWelcome(dir string) {
 	w := &welcome{dir: dir}
 	w.options = []choiceOption{
-		{label: "Import an API spec", description: "Swagger UI link, OpenAPI URL or file. Sets the project up.",
+		{label: "Import an API spec", description: "Swagger UI, OpenAPI, Postman or file. Sets the project up.",
 			run: func(m *Model) tea.Cmd { m.openImport(dir, ""); return nil }},
 		{label: "Create an empty project", description: "Adds reqscope.yaml here. Import specs later.", gap: true,
 			run: func(m *Model) tea.Cmd { m.showCreate(dir, w); return nil }},

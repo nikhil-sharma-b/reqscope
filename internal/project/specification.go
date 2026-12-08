@@ -19,6 +19,8 @@ import (
 
 // Specification retains the original bytes and normalized import base for refresh.
 type Specification struct {
+	// Format is set for sources converted on import, such as "postman-2.1".
+	Format           string            `json:"format,omitempty" yaml:"format,omitempty"`
 	EmbeddedName     string            `json:"embeddedName,omitempty" yaml:"embeddedName,omitempty"`
 	DiscoveryURL     string            `json:"-" yaml:"discoveryUrl,omitempty"`
 	LocalDocuments   map[string][]byte `json:"localDocuments,omitempty" yaml:"localDocuments,omitempty"`
@@ -313,12 +315,22 @@ func importResolvedSpecification(root, abs, mode string, r *resolver, v any, pre
 	if doc == nil {
 		return s, Fail("invalid_input", "contract must be an object")
 	}
+	format, err := postmanFormat(doc)
+	if err != nil {
+		return s, err
+	}
+	var converted []string
+	if format != "" {
+		if doc, converted, err = importPostman(r, doc, format); err != nil {
+			return s, err
+		}
+	}
 	version, _ := doc["openapi"].(string)
 	if swagger, ok := doc["swagger"].(string); ok {
 		version = swagger
 	}
 	if version != "2.0" && !strings.HasPrefix(version, "3.0.") && !strings.HasPrefix(version, "3.1.") {
-		return s, Fail("unsupported_format", "supported versions are Swagger 2.0 and OpenAPI 3.0/3.1")
+		return s, Fail("unsupported_format", "supported versions are Swagger 2.0, OpenAPI 3.0/3.1 and Postman Collection v2.0/v2.1")
 	}
 	info := object(doc["info"])
 	if title, ok := info["title"].(string); !ok || strings.TrimSpace(title) == "" {
@@ -338,9 +350,10 @@ func importResolvedSpecification(root, abs, mode string, r *resolver, v any, pre
 	if err := validateContractFields(base, "contract"); err != nil {
 		return s, err
 	}
-	s = Specification{EmbeddedName: r.embeddedName, DiscoveryURL: r.discoveryURL, ID: uuid.NewString(), ModuleID: uuid.NewString(), Mode: mode, Location: abs, Version: version, Documents: r.documents, Base: base, Endpoints: []Endpoint{}, Schemas: []Schema{}, Diagnostics: []string{}, Complete: false}
+	s = Specification{Format: format, EmbeddedName: r.embeddedName, DiscoveryURL: r.discoveryURL, ID: uuid.NewString(), ModuleID: uuid.NewString(), Mode: mode, Location: abs, Version: version, Documents: r.documents, Base: base, Endpoints: []Endpoint{}, Schemas: []Schema{}, Diagnostics: []string{}, Complete: false}
 	// Import inspection does not perform response validation.
 	s.Diagnostics = append(s.Diagnostics, "Contract inspection only; response schema validation is not implemented")
+	s.Diagnostics = append(s.Diagnostics, converted...)
 	context := map[string]any{}
 	if security := object(object(base["components"])["securitySchemes"]); security != nil {
 		context["securitySchemes"] = security

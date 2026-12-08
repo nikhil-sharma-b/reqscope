@@ -103,6 +103,9 @@ func EditContract(root, kind, action string, edit ContractEdit, preview bool, cr
 		if source.ID == "" {
 			return Fail("not_found", "source not found")
 		}
+		if isPostman(source) {
+			return Fail("unsupported_format", "contracts imported from Postman are read-only; edit the collection in Postman and refresh")
+		}
 		if edit.Revision == "" || edit.Revision != source.Revision {
 			return Fail("revision_conflict", "contract changed; inspect and preview again")
 		}

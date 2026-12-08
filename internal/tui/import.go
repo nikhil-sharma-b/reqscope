@@ -351,7 +351,7 @@ func (f *importFlow) discovered(m *Model, location string, result project.Source
 	case 0:
 		p := &problemScreen{tone: flashWarn, title: "No spec found at " + location,
 			cause:         "Paste the raw JSON/YAML URL; it usually ends in openapi.json.",
-			details:       fmt.Sprintf("%d resources visited, 0 OpenAPI or Swagger documents", f.visited),
+			details:       fmt.Sprintf("%d resources visited, 0 OpenAPI, Swagger or Postman documents", f.visited),
 			launchChoices: launchChoices{options: []choiceOption{f.pasteRawURL(), cancel}}}
 		if result.NeedsJavaScript {
 			p.tone = flashErr
@@ -408,10 +408,7 @@ func (f *importFlow) discovered(m *Model, location string, result project.Source
 
 func (f *importFlow) preview(m *Model, spec project.Specification, candidate *project.SourceCandidate, changed bool) {
 	info, _ := spec.Base["info"].(map[string]any)
-	version := "OpenAPI " + spec.Version
-	if spec.Version == "2.0" {
-		version = "Swagger " + spec.Version
-	}
+	version := spec.FormatName()
 	summary, details := importNotes(spec.Diagnostics)
 	if len(f.warnings) > 0 {
 		summary = append(summary, warnStyle.Render("▲ Some discovery resources could not be read."))
@@ -613,7 +610,7 @@ func (f *importFlow) entry(m *Model, width int) ([]string, []string) {
 		}
 	}
 	lines = append(lines, accentBold.Render(pad("URL or file", labelWidth))+value,
-		strings.Repeat(" ", labelWidth)+quiet.Render("Swagger UI page, OpenAPI URL or a file path."), "",
+		strings.Repeat(" ", labelWidth)+quiet.Render("Swagger UI, OpenAPI, Postman or a file path."), "",
 		quiet.Render("Nothing is fetched until you press enter."),
 		quiet.Render("Fetching asks first if the origin is new."))
 	return lines, []string{m.hint("enter", "find spec", tone), hint("tab", "choose a file"), hint("esc", "back")}

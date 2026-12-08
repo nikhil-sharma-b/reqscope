@@ -442,7 +442,14 @@ func discoverSource(root, raw string, opts SourceImportOptions, verify bool) (So
 			info := object(doc["info"])
 			candidate.Title, _ = info["title"].(string)
 			candidate.Version, _ = doc["openapi"].(string)
-			if swagger, ok := doc["swagger"].(string); ok {
+			if format, err := postmanFormat(doc); format != "" || err != nil {
+				// An unsupported version stays a candidate so importing it explains why.
+				candidate.Title, _ = info["name"].(string)
+				candidate.Version = "Postman Collection"
+				if format != "" {
+					candidate.Version = formatName(format, "")
+				}
+			} else if swagger, ok := doc["swagger"].(string); ok {
 				candidate.Version = "Swagger " + swagger
 			} else if candidate.Version != "" {
 				candidate.Version = "OpenAPI " + candidate.Version
@@ -470,6 +477,9 @@ func sourceDocument(b []byte) map[string]any {
 		doc, _ = normalizeYAML(doc)
 		m := object(doc)
 		if m["openapi"] != nil || m["swagger"] != nil {
+			return m
+		}
+		if format, err := postmanFormat(m); format != "" || err != nil {
 			return m
 		}
 	}

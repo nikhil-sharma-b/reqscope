@@ -204,3 +204,20 @@ func TestWelcomeImportSetupFailureCanBeRetried(t *testing.T) {
 	press(m, "down", "enter", "enter")
 	wantScreen(t, m, "1 Endpoints", "✓ Imported 0 operations")
 }
+
+func TestImportPostmanCollectionFromFile(t *testing.T) {
+	root := t.TempDir()
+	data := []byte(`{"info":{"name":"Shop","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+		"item":[{"name":"Ping","request":{"method":"GET","url":"https://shop.example.com/ping"}}]}`)
+	if err := os.WriteFile(filepath.Join(root, "shop.postman_collection.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(t, root, 80, 24)
+	defer m.Close()
+	press(m, "enter")
+	typeText(m, "shop.postman_collection.json")
+	press(m, "enter")
+	wantScreen(t, m, "Postman Collection v2.1", "1 operation", "Import and set up the project")
+	press(m, "enter")
+	wantScreen(t, m, "1 Endpoints", "/ping", "✓ Imported 1 operation")
+}

@@ -4,7 +4,7 @@
 │          │   tab          Switch between the two panes                                │          │
 │ pets     │   enter        Open the selection                                          │          │
 │›  GET    │   /            Find in the list                                            │          │
-│   POST   │   i            Import an OpenAPI file or Swagger URL                       │          │
+│   POST   │   i            Import an OpenAPI, Swagger or Postman spec                  │          │
 │   PUT    │   n            Start a blank request                                       │          │
 │          │   R            Refresh the API source and review the changes               │          │
 │          │   y            Copy the URL, path, curl, body or headers…                  │          │
