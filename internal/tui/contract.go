@@ -376,7 +376,9 @@ func (b *contractBuilder) operation(spec *project.Specification, e project.Endpo
 		b.text(summary, bold, width)
 	}
 	if desc, _ := op["description"].(string); strings.TrimSpace(desc) != "" {
-		b.text(strings.TrimSpace(desc), quiet, width)
+		for _, l := range markdown(b.m.credentials.Sanitize(desc), width, quiet) {
+			b.line(0, l...)
+		}
 	}
 	var facts []string
 	if id, _ := op["operationId"].(string); id != "" {

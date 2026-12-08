@@ -234,9 +234,7 @@ func (m *Model) endpointPreview(e project.EndpointMatch, width int) []string {
 		}
 	}
 	if desc, _ := e.Operation["description"].(string); desc != "" && desc != e.Summary {
-		for _, line := range wrap(strings.TrimSpace(desc), width) {
-			lines = append(lines, quiet.Render(line))
-		}
+		lines = append(lines, markdownText(desc, width, quiet)...)
 	}
 	if len(m.data.specs) > 1 {
 		lines = append(lines, quiet.Render(clip("From "+m.moduleName(e.ModuleID)+" · "+m.sourcePlace(e.Source), width)))
