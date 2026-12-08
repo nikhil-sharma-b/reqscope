@@ -121,6 +121,7 @@ Reqscope converts the collection to an OpenAPI 3.1 contract on import:
 - Raw, urlencoded, form-data, GraphQL and binary bodies become request bodies with examples.
 - Saved example responses become responses. Requests without one get a `default` response.
 - Bearer, basic and API key auth on the collection, folders or requests become security schemes. Other auth types are reported.
+- Request notes become descriptions. The preview and contract draw their Markdown: headings, emphasis, code, links, lists, quotes, rules and tables.
 
 Before anything is stored, credential values (auth settings, credential
 headers and query entries, secret variables, credential-named body fields and
