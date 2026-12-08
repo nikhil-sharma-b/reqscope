@@ -48,6 +48,9 @@ type RequestDraft struct {
 	TimeoutMS    int64             `json:"timeoutMs,omitempty" yaml:"timeoutMs,omitempty"`
 	MaxRedirects *int              `json:"maxRedirects,omitempty" yaml:"maxRedirects,omitempty"`
 	MaxBodyBytes int64             `json:"maxBodyBytes,omitempty" yaml:"maxBodyBytes,omitempty"`
+	// Auth is this request's own auth choice: none, sign-in or
+	// secret:<name>. Empty inherits its endpoint's.
+	Auth string `json:"auth,omitempty" yaml:"auth,omitempty"`
 }
 
 // SendOptions is supplied by adapters, never decoded from request input.
@@ -78,6 +81,7 @@ type PreparedRequest struct {
 	draft          RequestDraft
 	form           []preparedFormField
 	reopen         RequestDraft
+	auth           RequestAuth
 }
 type Exchange struct {
 	RunID         string        `json:"runId,omitempty"`
@@ -281,7 +285,7 @@ func prepareRequestSnapshot(root, env string, d RequestDraft, interactive bool, 
 		}
 		paths[name] = v
 	}
-	reopen := RequestDraft{Method: d.Method, Module: d.Module, EndpointID: d.EndpointID, Path: maps.Clone(paths),
+	reopen := RequestDraft{Method: d.Method, Module: d.Module, EndpointID: d.EndpointID, Path: maps.Clone(paths), Auth: d.Auth,
 		BodyType: d.BodyType, TimeoutMS: d.TimeoutMS, MaxBodyBytes: d.MaxBodyBytes, MaxRedirects: d.MaxRedirects}
 	reopen.URL, _, _ = strings.Cut(raw, "?")
 	reopen.URL, _, _ = strings.Cut(reopen.URL, "#")
@@ -325,6 +329,22 @@ func prepareRequestSnapshot(root, env string, d RequestDraft, interactive bool, 
 		if err != nil {
 			return p, Fail("invalid_input", "invalid destination")
 		}
+	}
+	c := DefaultCredentials
+	if len(credentials) > 0 {
+		c = credentials[0]
+	}
+	items, err := c.items(root, env)
+	if err != nil {
+		return p, err
+	}
+	base := r.BaseURLs[d.Module]
+	if err = validateAuthChoice(d.Auth); err != nil {
+		return p, err
+	}
+	auth := resolveAuth(s.Manifest, e.Environment, endpoint, d, d.Module, base, items)
+	if err = addAuthReference(auth, items, base, u.String(), headers, query); err != nil {
+		return p, err
 	}
 	u.RawQuery = query.Encode()
 	r, err = requestAccess(root, env, d.Module, u.String(), interactive)
@@ -418,10 +438,6 @@ func prepareRequestSnapshot(root, env string, d RequestDraft, interactive bool, 
 			credentialDraft.Form[i] = f.FormField
 		}
 	}
-	c := DefaultCredentials
-	if len(credentials) > 0 {
-		c = credentials[0]
-	}
 	if err := c.validateCredentials(root, env, r, req, credentialDraft); err != nil {
 		return p, err
 	}
@@ -431,7 +447,7 @@ func prepareRequestSnapshot(root, env string, d RequestDraft, interactive bool, 
 		Header           http.Header
 	}{d, u.String(), body, r.Fingerprint, headers})
 	reopen.Method, reopen.ContentType = method, d.ContentType
-	p = PreparedRequest{Method: method, URL: SanitizedDestination(u.String()), Classification: r.Classification, Fingerprint: Digest(data), request: req, review: r, draft: d, form: form, reopen: reopen}
+	p = PreparedRequest{Method: method, URL: SanitizedDestination(u.String()), Classification: r.Classification, Fingerprint: Digest(data), request: req, review: r, draft: d, form: form, reopen: reopen, auth: auth}
 	return p, nil
 }
 func SanitizedDestination(raw string) string {
@@ -551,7 +567,10 @@ func send(ctx context.Context, root, env string, d RequestDraft, opts SendOption
 	if err != nil {
 		return Exchange{}, err
 	}
-	auth := c.applySignIn(outer, root, env, p.request.URL.String(), p.request.Header, opts.Interactive, opts.signInRetried)
+	var auth *appliedSignIn
+	if p.auth.Use == AuthSignIn {
+		auth = c.applySignIn(outer, root, env, p.request.URL.String(), p.request.Header, opts.Interactive, opts.signInRetried)
+	}
 	if auth != nil && auth.token != "" {
 		p.request.Header.Set(auth.header, auth.value)
 		used = append(used, c.signInCredential(auth))

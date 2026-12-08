@@ -519,6 +519,7 @@ func (c *credentialList) confirmDelete(name string) modal {
 					m.fail(err)
 					return nil
 				}
+				m.forgetAuth()
 				m.sync()
 				m.modal = m.credentialList(c.env, c.recovery)
 				m.ok("Deleted " + name)
@@ -613,7 +614,7 @@ func (m *Model) credentialForm(e project.Resource, existing project.SecretState,
 	if binding.In == "body" {
 		placements = append(placements, "body")
 	}
-	nameField := &formField{label: "Name", input: newInput(existing.Name, "login"), note: "Requests refer to it as {{secret:name}}"}
+	nameField := &formField{label: "Name", input: newInput(existing.Name, "api-token"), note: "Requests show it by this name"}
 	value := &formField{label: "Value", input: newInput("", ""), note: "For basic, type username:password"}
 	value.input.mask = true
 	kind := &formField{label: "Type", choices: kinds, names: []string{"bearer token", "API key", "basic auth"}, choice: max(0, slices.Index(kinds, binding.Kind))}
@@ -625,15 +626,55 @@ func (m *Model) credentialForm(e project.Resource, existing project.SecretState,
 	if existing.SessionOnly {
 		storage.choice = slices.Index(storage.choices, session)
 	}
-	f := &formModal{title: title + map[bool]string{false: e.Name, true: shortID(e.ID)}[recovery], label: "save",
-		note:   []string{"The value never goes into project files or History.", "Saving replaces any existing value and revokes CLI access for this environment."},
-		fields: []*formField{nameField, kind, module, target, placement, fieldName, value, storage},
+	notes := []string{"The value never goes into project files or History.", "Saving replaces any existing value and revokes CLI access for this environment."}
+	// A credential is sent with every request to its API, so it takes the
+	// API's base URL. Recovery shows no project text and a legacy broad
+	// binding keeps its typed address; one kept for a narrower address, such
+	// as a protected import, keeps it unless the person widens it.
+	bases := map[string]string{}
+	if review, err := project.ReviewAccess(m.root, e.ID); err == nil {
+		bases = review.BaseURLs
+	}
+	legacy := recovery || binding.In == "body" || strings.Contains(binding.Destination, "*")
+	var scope *formField
+	fields := []*formField{nameField, kind, module}
+	switch base := project.APIAddress(bases[binding.Module]); {
+	case legacy:
+		fields = append(fields, target)
+	case binding.Destination != "" && !project.CoversBase(binding.Destination, base):
+		scope = &formField{label: "Sent", choices: []string{binding.Destination}, names: []string{"Only to " + binding.Destination}}
+		if base != "" {
+			scope.choices = append(scope.choices, base)
+			scope.names = append(scope.names, "With every request to "+base)
+		}
+		fields = append(fields, scope)
+	}
+	fields = append(fields, placement, fieldName, value, storage)
+	f := &formModal{title: title + map[bool]string{false: e.Name, true: shortID(e.ID)}[recovery], label: "save", fields: fields}
+	f.notes = func() []string {
+		if legacy || scope != nil {
+			return notes
+		}
+		base := project.APIAddress(bases[strings.TrimSpace(module.value())])
+		if base == "" {
+			return append([]string{"Set a base URL for this API before adding its credential."}, notes...)
+		}
+		return append([]string{"Sent with every request to " + base}, notes...)
 	}
 	f.cancel = func(m *Model) tea.Cmd { m.modal = m.credentialList(e, recovery); return nil }
 	f.submit = func(m *Model, f *formModal) (tea.Cmd, error) {
 		b := project.CredentialBinding{
 			Name: strings.TrimSpace(nameField.value()), Kind: kind.value(), Module: strings.TrimSpace(module.value()),
 			Destination: strings.TrimSpace(target.value()), In: placement.value(), Field: strings.TrimSpace(fieldName.value()),
+		}
+		switch {
+		case scope != nil:
+			b.Destination = scope.value()
+		case !legacy:
+			b.Destination = project.APIAddress(bases[b.Module])
+			if b.Destination == "" {
+				return nil, project.Fail("invalid_input", "set a base URL for %s first, under Base URL and classification", m.moduleName(b.Module))
+			}
 		}
 		// Existing broad bindings can be rotated in place. New bindings must be narrow.
 		if b != binding && (b.In == "body" || strings.Contains(b.Destination, "*")) {
@@ -672,6 +713,18 @@ func (m *Model) credentialForm(e project.Resource, existing project.SecretState,
 }
 
 func (m *Model) saveCredential(back *formModal, e project.Resource, b project.CredentialBinding, value string, sessionOnly, recovery bool) error {
+	// The environment's auth is settled when this save makes the credential
+	// cover its API: when it is new, or widened from a narrower address.
+	before, coveredBefore := "", false
+	if !recovery {
+		before = m.envAuth(e, b.Module)
+		if states, err := m.credentials.Inspect(m.root, e.ID); err == nil {
+			review, _ := project.ReviewAccess(m.root, e.ID)
+			coveredBefore = slices.ContainsFunc(states, func(s project.SecretState) bool {
+				return s.Name == b.Name && project.CoversBase(s.Binding.Destination, review.BaseURLs[s.Binding.Module])
+			})
+		}
+	}
 	err := m.credentials.Save(m.root, e.ID, b, value, sessionOnly)
 	if pe, ok := err.(*project.Error); !sessionOnly && ok && pe.Code == "credential_unavailable" {
 		m.modal = (&choiceModal{title: "Keychain unavailable", back: back,
@@ -692,11 +745,15 @@ func (m *Model) saveCredential(back *formModal, e project.Resource, b project.Cr
 	if recovery {
 		m.credErr = m.credentials.Refresh(m.root)
 	}
+	m.forgetAuth()
 	m.modal = m.credentialList(e, recovery)
 	if sessionOnly {
 		m.ok("Keeping " + b.Name + " for this session only")
 	} else {
 		m.ok("Saved " + b.Name + " in the system keychain")
+	}
+	if review, err := project.ReviewAccess(m.root, e.ID); !recovery && !coveredBefore && err == nil && project.CoversBase(b.Destination, review.BaseURLs[b.Module]) {
+		m.settleDefault(e, b.Module, project.AuthSecret(b.Name), before, "Requests to "+e.Name+" now send "+b.Name)
 	}
 	return nil
 }

@@ -464,8 +464,14 @@ the value…**. Tab moves between fields, arrows choose among options, and Enter
 on the last field saves. Value entry is masked, and stored values cannot be revealed. Basic credentials use
 `username:password`; bearer credentials contain the token alone. Bearer and
 basic credentials attach to Authorization. New API keys bind to one header or
-query parameter. New credentials are scoped to an API, exact origin and exact
-URL path. A redirect outside that scope is rejected before sending credentials.
+query parameter. A credential belongs to its API's base URL, which the form
+shows as "Sent with every request to <base URL>": it is sent with every request
+under that address, the way sign-in is. A redirect outside it is rejected before
+sending. If the base URL changes, a request that would send it stops and asks
+before the credential goes to the new address; agreeing keeps the value and
+revokes CLI access. Credentials saved for a narrower path or one exact URL,
+such as a protected import, keep that scope, and replacing one keeps it unless
+you choose **With every request to <base URL>**.
 
 The credentials list shows names and storage status; a credential's
 **Delete…** asks first, with Keep selected. Adding, replacing or deleting a credential removes the environment's CLI
@@ -479,7 +485,39 @@ the keychain. If existing credentials cannot be read, the recovery screen shows
 only environment IDs; `r` retries the read. Session values disappear when the
 process exits and cannot be used by a separate CLI process.
 
-Request drafts contain opaque references, for example:
+### Auth for every request
+
+Each environment sends one auth with every request to each API: its sign-in,
+one of its credentials, or none. The first sign-in or credential you add
+becomes that auth; adding another asks, with **Keep** selected. **Auth for every
+request…** on the environment changes it at once. The environment file keeps
+the choice under `auth`, by API, with no values.
+
+The request screen's **Auth** row shows what the request sends and where that
+comes from: inherited from the environment, set for this endpoint, set for
+this request, or public in the contract. Enter on it opens a Choice with
+**Inherit** first, then **No auth**, sign-in and each credential:
+
+- On a request from the contract, the choice applies to the endpoint. It is
+  kept in `reqscope.yaml` under `endpointAuth`, by API, method and path.
+- On a saved request, it applies to that request only and is kept as `auth`
+  in its file, as an ordinary edit.
+
+Choices are `none`, `sign-in` or `secret:<name>`; an endpoint can also keep
+`inherit`. Endpoints the contract marks public (`security: []`, or Postman
+`noauth`) send no auth until one is chosen. A chosen credential missing from
+the active environment blocks the send and offers **Add <name> to
+<environment>…** or **Inherit instead**; a chosen sign-in the environment does
+not have offers **Set up sign-in…** or **Inherit instead**. Scenario steps and the CLI follow the
+same choices; `--env` decides which values are used. A request that sets the
+same header or query parameter itself keeps its own.
+
+Projects saved before this need no changes: an environment with sign-in sends
+it, one with exactly one credential covering the API sends that, and the rest
+send none.
+
+A request can still name a credential itself with an opaque reference, for
+example:
 
 ```json
 {"module":"api","method":"GET","url":"/items","headers":[{"name":"Authorization","value":"{{secret:login}}"}]}

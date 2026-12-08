@@ -43,6 +43,9 @@ func (m *Model) rows(d *draft) []formRow {
 			rows = append(rows, formRow{key: "module", kind: rowModule, label: "API", value: name})
 		}
 	}
+	if row, ok := m.authRow(d); ok {
+		rows = append(rows, row)
+	}
 	_, route := m.caseRoute(r)
 	for _, name := range pathParams(route) {
 		row := formRow{key: "path:" + name, section: "Path", label: name, value: r.Path[name], kind: rowValue, required: true}
@@ -815,6 +818,10 @@ func (m *Model) formRowLine(d *draft, r formRow, current, selected bool, width i
 		spans = append(spans, pathSpans(r.value)...)
 	case r.kind == rowModule:
 		spans = append(spans, plain(r.value))
+	case r.kind == rowAuth && r.required:
+		spans = append(spans, sp(r.value+"  "+r.note, badStyle))
+	case r.kind == rowAuth:
+		spans = append(spans, plain(r.value), sp("  "+r.note, quiet))
 	case r.value == "" && r.required:
 		spans = append(spans, sp("required", warnStyle))
 		if t := schemaType(r.guide); t != "" {

@@ -184,8 +184,21 @@ func (m *Model) blockedBy(d *draft, err error) bool {
 			m.editEnvVariable(e, miss.Name)
 			return nil
 		}}, cancel}
+	case "sign-in":
+		g.blocked, g.notSent = "no sign-in", "Not sent. "+e.Name+" has no sign-in."
+		c.title, c.lines, c.options = m.missingAuth(d, e, m.requestAuth(d).auth)
+		c.options = append(c.options, cancel)
+	case "credential-address":
+		g.blocked, g.notSent = "address changed", "Not sent. "+miss.Name+" was saved for another address."
+		c.title, c.lines, c.options = m.movedAuth(d, e, miss.Name)
+		c.options = append(c.options, cancel)
 	case "credential":
 		g.blocked, g.notSent = "missing credential", "Not sent. A credential is missing."
+		if a := m.requestAuth(d).auth; a.Missing && a.Credential() == miss.Name {
+			c.title, c.lines, c.options = m.missingAuth(d, e, a)
+			c.options = append(c.options, cancel)
+			break
+		}
 		c.title = "Credential " + miss.Name + " is not in the keychain for " + e.Name
 		c.lines = slices.DeleteFunc([]string{usedBy(d.request, "{{secret:"+miss.Name+"}}"), "Reqscope keeps credentials in the system keychain per", "environment and never in project files."}, func(s string) bool { return s == "" })
 		c.options = []choiceOption{{label: "Add " + miss.Name + " for " + e.Name, run: func(m *Model) tea.Cmd {

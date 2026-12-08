@@ -57,6 +57,9 @@ func validateStoredRequest(d RequestDraft) error {
 	if !SupportedBodyType(d.BodyType) {
 		return Fail("invalid_input", "unsupported body type")
 	}
+	if err := validateAuthChoice(d.Auth); err != nil {
+		return err
+	}
 	if d.TimeoutMS < 0 || d.TimeoutMS > 86400000 || d.MaxBodyBytes < 0 || d.MaxBodyBytes > 1<<30 || d.MaxRedirects != nil && *d.MaxRedirects < 0 {
 		return Fail("invalid_input", "invalid request limits")
 	}

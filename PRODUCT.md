@@ -14,7 +14,7 @@ Backend developers exploring an imported OpenAPI/Swagger contract and sending re
 
 ## Product Purpose
 
-A local API workspace: import specs (files, raw URLs, Swagger UI discovery), inspect endpoints and schemas, sign in once per environment so every request carries a renewed token, send requests with protected credentials, keep sanitized history, run scenarios built from endpoints, compare responses, refresh contracts. Success: a developer goes from "I have a spec" to "I sent the right request and understand the response" without friction or confusion.
+A local API workspace: import specs (files, raw URLs, Swagger UI discovery), inspect endpoints and schemas, sign in or add a credential once per environment so every request to the API carries it (each endpoint or saved request can inherit it, choose another, or send none), send requests with protected credentials, keep sanitized history, run scenarios built from endpoints, compare responses, refresh contracts. Success: a developer goes from "I have a spec" to "I sent the right request and understand the response" without friction or confusion.
 
 ## Positioning
 

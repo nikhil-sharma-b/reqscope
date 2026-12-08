@@ -466,7 +466,9 @@ func checkSecretPosition(items map[string]localCredential, review AccessReview, 
 		}
 		bound, _ := Origin(item.Destination)
 		bu, _ := url.Parse(item.Destination)
-		permitted := item.Module == module && origin == bound && destinationPathPermits(bu.EscapedPath(), u.EscapedPath()) && item.In == in && item.Field == field
+		base := review.BaseURLs[module]
+		inScope := origin == bound && destinationPathPermits(bu.EscapedPath(), u.EscapedPath()) || coversAPI(item, base) && underBase(base, u.String())
+		permitted := item.Module == module && inScope && item.In == in && item.Field == field
 		if len(item.Destinations) > 0 {
 			permitted = false
 			for _, destination := range item.Destinations {

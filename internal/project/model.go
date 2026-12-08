@@ -55,6 +55,10 @@ type Manifest struct {
 	Modules       []string          `json:"modules" yaml:"modules"`
 	Sources       []string          `json:"sources" yaml:"sources"`
 	Variables     map[string]string `json:"variables,omitempty" yaml:"variables,omitempty"`
+	// EndpointAuth is each endpoint's own auth choice, by API, method and
+	// path: none, sign-in or secret:<name>. An endpoint without one inherits
+	// its environment's.
+	EndpointAuth map[string]string `json:"endpointAuth,omitempty" yaml:"endpointAuth,omitempty"`
 }
 type Environment struct {
 	ID             string            `json:"id" yaml:"id"`
@@ -68,6 +72,9 @@ type Environment struct {
 	// SignIn says how the environment signs in, so its requests carry an
 	// access token. It holds no values.
 	SignIn *SignIn `json:"signIn,omitempty" yaml:"signIn,omitempty"`
+	// Auth is what every request to each API sends unless its endpoint or
+	// saved request chooses otherwise: none, sign-in or secret:<name>.
+	Auth map[string]string `json:"auth,omitempty" yaml:"auth,omitempty"`
 }
 type Resource struct {
 	Environment
@@ -103,6 +110,14 @@ func validateManifest(m Manifest) error {
 	if m.Locations != (Locations{"specs", "environments", "cases", "scenarios"}) {
 		return Fail("invalid_input", "resource locations must be specs, environments, cases and scenarios")
 	}
+	for key, use := range m.EndpointAuth {
+		if strings.TrimSpace(key) == "" || use == "" {
+			return Fail("invalid_input", "endpoint auth needs an endpoint and a choice")
+		}
+		if err := validateEndpointAuth(use); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func ValidateEnvironment(e Environment) error {
@@ -118,6 +133,14 @@ func ValidateEnvironment(e Environment) error {
 	for _, raw := range e.ApprovedOrigins {
 		if origin, err := Origin(raw); err != nil || origin != raw {
 			return Fail("invalid_input", "approved origin %q must be scheme://host[:port]", raw)
+		}
+	}
+	for module, use := range e.Auth {
+		if strings.TrimSpace(module) == "" || use == "" {
+			return Fail("invalid_input", "auth needs an API and a choice")
+		}
+		if err := validateAuthChoice(use); err != nil {
+			return err
 		}
 	}
 	if e.SignIn != nil {

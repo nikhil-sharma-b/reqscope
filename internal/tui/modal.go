@@ -474,6 +474,9 @@ type formModal struct {
 	cancel     func(m *Model) tea.Cmd
 	label      string
 	extra      []extraKey
+	// notes, when set, gives the lines above the fields as they are drawn,
+	// for lines that follow what the fields hold.
+	notes func() []string
 }
 
 func (f *formModal) preferredWidth() int { return 76 }
@@ -533,7 +536,11 @@ func (f *formModal) update(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 
 func (f *formModal) content(m *Model, width, height int) (string, []string, []string) {
 	var body []string
-	for _, n := range f.note {
+	note := f.note
+	if f.notes != nil {
+		note = f.notes()
+	}
+	for _, n := range note {
 		for _, line := range wrap(n, width) {
 			body = append(body, quiet.Render(line))
 		}
