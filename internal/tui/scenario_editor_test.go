@@ -296,4 +296,12 @@ func TestScenarioSuggestsPassingIDsWithoutPathsOrNames(t *testing.T) {
 	press(m, "enter")
 	wantScreen(t, m, "Which value goes in {petId} in the path?", "pet-7 · step 1 Add a pet")
 	rejectScreen(t, m, "contract's examples")
+
+	// The step's request says where petId comes from instead of warning.
+	m = newModel(t, root, 160, 50)
+	press(m, "3", "enter", "g", "j", "enter")
+	moveTo(t, m, "Edit the request")
+	press(m, "enter")
+	wantScreen(t, m, "/pets/{{petId}}", "← from step 1's id when the scenario runs")
+	rejectScreen(t, m, "is not set", "%7B")
 }

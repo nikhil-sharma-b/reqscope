@@ -303,6 +303,46 @@ func (d *draft) stepNumber() int {
 	return slices.IndexFunc(d.step.editor.s.Steps, func(st project.ScenarioStep) bool { return st.ID == d.step.id }) + 1
 }
 
+// passedIn names the values earlier steps pass to a step's request, each
+// with where it comes from: petId → step 1's id.
+func (d *draft) passedIn() map[string]string {
+	if d.step == nil {
+		return nil
+	}
+	steps := d.step.editor.s.Steps
+	at := d.stepNumber() - 1
+	if at < 0 {
+		return nil
+	}
+	source := func(i int, extract string) string {
+		if p, ok := steps[i].Extracts[extract]; ok {
+			return fmt.Sprintf("step %d's %s", i+1, displayPointer(p))
+		}
+		if x, ok := steps[i].SecretExtracts[extract]; ok {
+			return fmt.Sprintf("step %d's %s", i+1, displayPointer(x.Pointer))
+		}
+		return ""
+	}
+	out := map[string]string{}
+	for i := range at {
+		for _, n := range stepSets(steps[i]) {
+			if s := source(i, n); s != "" {
+				out[n] = s
+			}
+		}
+	}
+	for n, b := range steps[at].Bindings {
+		for i := range at {
+			if steps[i].ID == b.StepID {
+				if s := source(i, b.Extract); s != "" {
+					out[n] = s
+				}
+			}
+		}
+	}
+	return out
+}
+
 // leaveForScenario goes back to the scenario a request was opened from.
 func (m *Model) leaveForScenario(d *draft) {
 	e := d.returnTo

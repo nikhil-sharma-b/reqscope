@@ -906,7 +906,7 @@ func (m *Model) scenarioSource() source {
 	src.empty = m.noMatch()
 	if len(m.data.scenarios) == 0 {
 		src.empty = []string{accent.Render("› ") + bold.Render("New scenario…"), "", "No scenarios yet",
-			quiet.Render("A scenario runs saved requests in order and passes values between them.")}
+			quiet.Render("A scenario sends requests in order and passes values between them.")}
 	}
 	return src
 }

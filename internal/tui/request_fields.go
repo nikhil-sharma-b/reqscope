@@ -371,12 +371,16 @@ func (m *Model) expandDraftVars(d *draft, s string) string {
 // unsetVariables lists the {{variables}} in s that nothing defines.
 func (m *Model) unsetVariables(d *draft, s string) []string {
 	vars := m.draftVars(d)
+	passed := d.passedIn()
 	var out []string
 	for _, t := range templateParam.FindAllString(s, -1) {
 		if !strings.HasPrefix(t, "{{") {
 			continue
 		}
 		name := strings.TrimSpace(t[2 : len(t)-2])
+		if _, ok := passed[name]; ok {
+			continue
+		}
 		if _, ok := vars[name]; !ok && !strings.HasPrefix(name, "secret:") && !slices.Contains(out, t) {
 			out = append(out, t)
 		}
@@ -397,9 +401,19 @@ func (m *Model) valueSpans(d *draft, v string) []span {
 // unsetNote warns, under a field, about the variables in it nothing sets
 // and where they were looked for.
 func (m *Model) unsetNote(d *draft, v string, width int) []string {
+	indent := strings.Repeat(" ", fieldLabel+2)
+	var passed []string
+	from := d.passedIn()
+	for _, t := range templateParam.FindAllString(v, -1) {
+		if name := strings.Trim(t, "{} "); strings.HasPrefix(t, "{{") && from[name] != "" {
+			for _, line := range wrap("← from "+from[name]+" when the scenario runs", width-fieldLabel-2) {
+				passed = append(passed, indent+quiet.Render(line))
+			}
+		}
+	}
 	unset := m.unsetVariables(d, v)
 	if len(unset) == 0 {
-		return nil
+		return passed
 	}
 	verb := " is not set"
 	if len(unset) > 1 {
@@ -409,8 +423,7 @@ func (m *Model) unsetNote(d *draft, v string, width int) []string {
 	if e, ok := m.envByID(m.data.activeEnv); ok {
 		where = " in " + e.Name
 	}
-	indent := strings.Repeat(" ", fieldLabel+2)
-	var out []string
+	out := passed
 	for _, line := range wrap("▲ "+listNames(unset)+verb+where, width-fieldLabel-2) {
 		out = append(out, indent+warnStyle.Render(line))
 	}
@@ -438,7 +451,8 @@ func (m *Model) destination(d *draft) (string, bool) {
 		s = templateParam.ReplaceAllStringFunc(s, func(t string) string {
 			if !strings.HasPrefix(t, "{{") {
 				if v := r.Path[t[1:len(t)-1]]; v != "" {
-					return url.PathEscape(v)
+					// {{name}} in a path value stays readable and fillable.
+					return strings.NewReplacer("%7B%7B", "{{", "%7D%7D", "}}").Replace(url.PathEscape(v))
 				}
 			}
 			return t

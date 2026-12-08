@@ -114,6 +114,11 @@ func TestSignInIsPickRequestTypeDetailsDone(t *testing.T) {
 	}
 	press(m, "enter")
 	wantScreen(t, m, "Email", "Password", "never written to project files")
+	for _, line := range strings.Split(screen(m), "\n") {
+		if strings.Contains(line, "Password") && strings.Contains(line, "string") {
+			t.Fatalf("the password shows an example:\n%s", screen(m))
+		}
+	}
 	typeText(m, "dev@example.com")
 	press(m, "tab")
 	typeText(m, "wrong-pass")

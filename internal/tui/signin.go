@@ -305,7 +305,11 @@ func (f *signInFlow) details() map[string]any {
 func (m *Model) signInForm(f *signInFlow) *formModal {
 	var fields []*formField
 	for _, name := range f.names {
-		in := newInput(f.values[name], f.samples[name])
+		hint := f.samples[name]
+		if project.SecretSignInField(name) {
+			hint = ""
+		}
+		in := newInput(f.values[name], hint)
 		in.mask = project.SecretSignInField(name)
 		fields = append(fields, &formField{label: detailLabel(name), input: in})
 	}
@@ -744,7 +748,7 @@ func (m *Model) signInLine(ex *project.Exchange) string {
 		return ""
 	}
 	if ex.Status == 401 && !m.signInStatus(m.data.activeEnv).SetUp && m.data.activeEnv != "" {
-		return warnStyle.Render("▲ Not authorized. Set up sign-in so every request sends a token: " + m.keyName(actPalette) + " → Sign in….")
+		return warnStyle.Render("▲ Not authorized. Set up sign-in so every request sends a token: choose Sign in… from " + m.keyName(actPalette) + ".")
 	}
 	return ""
 }
