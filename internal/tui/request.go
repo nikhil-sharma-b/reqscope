@@ -159,6 +159,8 @@ const (
 	// rowDefault one whose contract default applies until it is edited.
 	rowOptional
 	rowDefault
+	// rowAuth is the auth the request sends: a sign-in, a credential or none.
+	rowAuth
 )
 
 type formRow struct {
@@ -541,6 +543,9 @@ func (m *Model) editRow(d *draft) tea.Cmd {
 		return nil
 	}
 	switch row.kind {
+	case rowAuth:
+		m.modal = m.authChoice(d)
+		return nil
 	case rowModule:
 		options := append([]string{""}, m.moduleChoices()...)
 		for i, id := range options {
@@ -919,7 +924,7 @@ func (m *Model) finishSend(msg exchangeMsg) tea.Cmd {
 	msg.cancel()
 	cancelled := m.busy != nil && m.busy.cancelled && msg.result.Status == 0
 	m.busy = nil
-	m.forgetSignInStatus()
+	m.forgetAuth()
 	m.refreshCaseRuns()
 	d := m.drafts[msg.key]
 	if d != nil {

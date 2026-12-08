@@ -58,7 +58,9 @@ func (m *Model) signInStatus(envID string) project.SignInStatus {
 	return s
 }
 
-func (m *Model) forgetSignInStatus() { m.signedIn = nil }
+// forgetAuth drops the sign-in states and request auths read so far, so the
+// next draw reads them again.
+func (m *Model) forgetAuth() { m.signedIn, m.auths = nil, nil }
 
 // signInText is a sign-in's state in a few words.
 func (m *Model) signInText(s project.SignInStatus) string {
@@ -103,7 +105,7 @@ func (m *Model) openSignIn(envID string) {
 		m.modal = m.envPicker("Choose the environment to sign in to, then choose Sign in… again.")
 		return
 	}
-	m.forgetSignInStatus()
+	m.forgetAuth()
 	if status := m.signInStatus(e.ID); status.SetUp && e.SignIn != nil {
 		m.modal = m.signInMenu(e, status)
 		return
@@ -562,13 +564,17 @@ func (m *Model) pickRefreshRequest(f *signInFlow) {
 
 // finishSignIn keeps the sign-in.
 func (m *Model) finishSignIn(f *signInFlow) {
+	before, setUp := m.envAuth(f.env, f.cfg.Module), m.signInStatus(f.env.ID).SetUp
 	if err := m.credentials.FinishSignIn(m.root, f.attempt, f.choice); err != nil {
 		m.fail(err)
 		return
 	}
-	m.forgetSignInStatus()
+	m.forgetAuth()
 	m.sync()
 	m.ok("Signed in to " + f.env.Name + ". Requests now send your access token.")
+	if !setUp {
+		m.settleDefault(f.env, f.cfg.Module, project.AuthSignIn, before, "")
+	}
 }
 
 // renewText says how the sign-in stays alive, in one line.
@@ -626,7 +632,7 @@ func (m *Model) signInMenu(e project.Resource, s project.SignInStatus) modal {
 				m.fail(err)
 				return nil
 			}
-			m.forgetSignInStatus()
+			m.forgetAuth()
 			m.ok("Signed out of " + e.Name)
 			return nil
 		}})
@@ -655,7 +661,7 @@ func (m *Model) signInAgain(e project.Resource) tea.Cmd {
 	return m.waitFor("Signing in to "+e.Name+"…", func() applyMsg {
 		_, err := creds.SignInAgain(context.Background(), root, e.ID, true)
 		return func(m *Model) tea.Cmd {
-			m.forgetSignInStatus()
+			m.forgetAuth()
 			if err != nil {
 				m.fail(err)
 				return nil
@@ -706,7 +712,7 @@ func (m *Model) renewalRules(e project.Resource) {
 		if err := project.SaveEnvironment(m.root, next, e.Revision, false, false); err != nil {
 			return nil, err
 		}
-		m.forgetSignInStatus()
+		m.forgetAuth()
 		m.sync()
 		m.ok("Saved renewal rules for " + e.Name)
 		return nil, nil
@@ -725,7 +731,7 @@ func (m *Model) confirmRemoveSignIn(e project.Resource) {
 					m.fail(err)
 					return nil
 				}
-				m.forgetSignInStatus()
+				m.forgetAuth()
 				m.sync()
 				m.ok("Removed sign-in for " + e.Name)
 				return nil
@@ -762,14 +768,10 @@ func (m *Model) needsSignIn(d *draft) bool {
 // token: it goes to the API the sign-in is for, and doesn't set the header.
 func (m *Model) sendsSignIn(d *draft) bool {
 	e, ok := m.envByID(m.data.activeEnv)
-	if !ok || e.SignIn == nil {
+	if !ok || e.SignIn == nil || m.requestAuth(d).auth.Use != project.AuthSignIn {
 		return false
 	}
-	module := d.request.Module
-	if ep, ok := m.data.endpoints[d.request.EndpointID]; ok {
-		module = ep.ModuleID
-	}
-	if module != e.SignIn.Module || headerSet(d.request.Headers, e.SignIn.HeaderName()) {
+	if m.draftModule(d) != e.SignIn.Module || headerSet(d.request.Headers, e.SignIn.HeaderName()) {
 		return false
 	}
 	return m.signInStatus(e.ID).SignedIn

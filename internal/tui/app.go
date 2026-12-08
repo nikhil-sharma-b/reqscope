@@ -159,6 +159,9 @@ type Model struct {
 	scenario *scenarioRun
 	// signedIn caches each environment's sign-in until something changes it.
 	signedIn map[string]project.SignInStatus
+	// auths is each request's auth as last read; it is forgotten with the
+	// sign-in states.
+	auths map[string]authEntry
 }
 
 func New(root string, c KeyConfig) (*Model, error) {

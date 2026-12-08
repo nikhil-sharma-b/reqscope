@@ -98,10 +98,13 @@ func (em *environmentManager) detailRows(m *Model, e project.Resource) []environ
 	}
 	status := m.signInStatus(e.ID)
 	signIn := environmentRow{label: "Sign-in…", note: m.signInText(status), warning: status.Moved, open: func(m *Model) { m.openSignIn(e.ID) }}
-	return append(rows,
+	rows = append(rows,
 		environmentRow{label: "Add variable", gap: len(e.Variables) > 0, open: func(m *Model) { m.modal = m.variableForm(e, "", true) }},
 		signIn,
 		credentials,
+	)
+	rows = append(rows, m.authRows(e)...)
+	return append(rows,
 		environmentRow{label: "Base URL and classification…", open: func(m *Model) { m.editEnv(e) }},
 		environmentRow{label: "Delete environment…", open: func(m *Model) { m.deleteEnvironment(e) }},
 	)
