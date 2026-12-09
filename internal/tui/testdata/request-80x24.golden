@@ -8,16 +8,16 @@
 │ Path                                                                         │
 │ petId            required                                                    │
 │                                                                              │
+│ Query  ?name=value in the URL                                                │
+│ + add                                                                        │
+│                                                                              │
+│ Headers  Name: value                                                         │
+│ + add                                                                        │
+│                                                                              │
 │ Optional, not sent                                                           │
 │ limit            20  (example)                                               │
 │                                                                              │
 │ Enter on an optional row adds it.                                            │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯

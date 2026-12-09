@@ -225,8 +225,12 @@ On the request screen the form lists the URL, path parameters, query
 parameters, headers, body and variables as 16-cell labels and their values.
 Parameters the contract defines but the request does not use yet appear under
 **Optional, not sent** with their example; `Enter` on one starts from the
-example. Under the URL, the address the request will reach is shown in full,
-with query values left out and unfilled parameters highlighted.
+example. Query and Headers are always listed and end with a `+ add` row:
+`Enter` on it adds a row (`name=value`, or `Name: value` for headers) and
+leaves it selected for the next one. Pasting a query string such as
+`?page=2&sort=name` into the query row adds each parameter, decoded. Under
+the URL, the address the request will reach is shown in full, with query
+values left out and unfilled parameters highlighted.
 
 | Key | Request screen |
 | --- | --- |

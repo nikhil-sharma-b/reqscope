@@ -77,9 +77,9 @@ func (m *Model) rows(d *draft) []formRow {
 			rows = append(rows, formRow{key: prefix + ":" + strconv.Itoa(i), section: section, label: f.Name, value: f.Value, kind: rowValue})
 		}
 		rows = append(rows, missing...)
-		if adding(prefix) {
-			rows = append(rows, formRow{key: "add:" + prefix, section: section, kind: rowAdd})
-		}
+		// Query and headers always end with an add row, so there is a
+		// section to add to before it has any rows.
+		rows = append(rows, formRow{key: "add:" + prefix, section: section, kind: rowAdd})
 	}
 	pairs("Query", "query", "query", r.Query, nil)
 	var contentType []formRow
@@ -676,6 +676,12 @@ func (m *Model) formNote(d *draft, rows []formRow) string {
 	}
 	if current.kind == rowBody && d.bodyDiff != nil {
 		return sentence(m.keyName(actEdit)) + " opens the editor again."
+	}
+	switch current.key {
+	case "add:query":
+		return sentence(m.keyName(actEdit)) + " adds a query parameter. Paste a=1&b=2 to add several at once."
+	case "add:header":
+		return sentence(m.keyName(actEdit)) + " adds a header."
 	}
 	for _, r := range rows {
 		if r.kind == rowOptional {
