@@ -122,7 +122,7 @@ func TestSaveNamesTheRequestInTheRequestLine(t *testing.T) {
 	press(m, "backspace")
 	rejectScreen(t, m, "already used")
 	press(m, "esc")
-	rejectScreen(t, m, "name:")
+	rejectScreen(t, m, "Name this request")
 	wantScreen(t, m, "unsaved")
 	if n := caseCount(t, root); n != 1 {
 		t.Fatalf("%d saved requests", n)

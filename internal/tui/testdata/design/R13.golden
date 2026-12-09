@@ -8,17 +8,17 @@
 │ Path                                                    │ │  ✕ 500 Internal Server Error   212 ms · 61 B             │
 │ petId            42                                     │ │                                                          │
 │                                                         │ │ {                                                        │
-│ Headers  Name: value                                    │ │   "code": "E_DB",                                        │
-│ Accept           application/json (default)             │ │   "message": "database unavailable"                      │
-│ Authorization    ••••••••  {{secret:login}}             │ │ }                                                        │
-│                                                         │ │                                                          │
-│ Optional, not sent                                      │ │ Contract                                                 │
-│ include          owner  (example)                       │ │ ✕ 1 mismatch — 2 of 3 checks pass                        │
-│ X-Request-Id     uuid  (format)                         │ │ field            body.code                               │
+│ Query  ?name=value in the URL                           │ │   "code": "E_DB",                                        │
+│ + add                                                   │ │   "message": "database unavailable"                      │
+│                                                         │ │ }                                                        │
+│ Headers  Name: value                                    │ │                                                          │
+│ Accept           application/json (default)             │ │ Contract                                                 │
+│ Authorization    ••••••••  {{secret:login}}             │ │ ✕ 1 mismatch — 2 of 3 checks pass                        │
+│ + add                                                   │ │ field            body.code                               │
 │                                                         │ │ expected         integer                                 │
-│                                                         │ │ actual           string "E_DB"                           │
-│                                                         │ │                                                          │
-│                                                         │ │                                                          │
+│ Optional, not sent                                      │ │ actual           string "E_DB"                           │
+│ include          owner  (example)                       │ │                                                          │
+│ X-Request-Id     uuid  (format)                         │ │                                                          │
 │                                                         │ │                                                          │
 │                                                         │ │                                                          │
 │                                                         │ │                                                          │

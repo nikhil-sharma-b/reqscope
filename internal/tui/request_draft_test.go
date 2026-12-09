@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -90,7 +91,7 @@ func TestDraftShowsWhereItGoesAndWhatIsMissing(t *testing.T) {
 	if request == "" || !strings.HasSuffix(strings.TrimSpace(request), "unsaved") {
 		t.Fatalf("request line:\n%s", screen(m))
 	}
-	rejectScreen(t, m, "‹ Endpoints", "+ add")
+	rejectScreen(t, m, "‹ Endpoints")
 	// Required empty fields say so, with their type; the hint bar counts them.
 	wantScreen(t, m, "Path", "required · integer", "Fill petId to send.", "1 required field is empty")
 	// Contract defaults are faint until edited; optional inputs wait below.
@@ -146,6 +147,61 @@ func TestDraftEditsAFieldInlineAndAddsOptionalRows(t *testing.T) {
 	press(m, "enter")
 	rejectScreen(t, m, "(default)")
 	wantScreen(t, m, "Accept-Language  fr")
+}
+
+func TestDraftAddsQueryParametersAndHeadersFromTheirSections(t *testing.T) {
+	type sent struct {
+		query url.Values
+		trace string
+	}
+	got := make(chan sent, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- sent{r.URL.Query(), r.Header.Get("X-Trace")}
+	}))
+	defer server.Close()
+	root, _ := draftWorkspace(t, server.URL)
+	m := newModel(t, root, 120, 36)
+	openGetPet(t, m)
+	moveTo(t, m, "required · integer")
+	press(m, "enter")
+	typeText(m, "42")
+	press(m, "enter")
+	// Query and Headers are there before they have rows, each ending in an
+	// add row that enter opens.
+	wantScreen(t, m, "Query  ?name=value in the URL", "Headers  Name: value")
+	moveTo(t, m, "+ add")
+	wantScreen(t, m, "Enter adds a query parameter. Paste a=1&b=2", "several at once.")
+	press(m, "enter")
+	typeText(m, "limit=5")
+	press(m, "enter")
+	wantScreen(t, m, "/v2/pets/42?limit=5")
+	// The add row stays selected for the next one; a pasted query string
+	// adds each of its parameters, decoded.
+	if !selected(m, "+ add") {
+		t.Fatalf("add row not selected after adding:\n%s", screen(m))
+	}
+	press(m, "enter")
+	typeText(m, "?sort=name&q=two%20words")
+	press(m, "enter")
+	wantScreen(t, m, "2 query parameters added", "/v2/pets/42?limit=5&q=two+words&sort=name")
+	if line := lineWith(m, "two words"); !strings.Contains(line, "q ") {
+		t.Fatalf("decoded row: %q", line)
+	}
+	// The headers' add row works the same way.
+	press(m, "j")
+	moveTo(t, m, "+ add")
+	wantScreen(t, m, "Enter adds a header.")
+	press(m, "enter")
+	typeText(m, "X-Trace: abc")
+	press(m, "enter")
+	if line := lineWith(m, "X-Trace"); !strings.Contains(line, "abc") {
+		t.Fatalf("header row: %q", line)
+	}
+	press(m, "s")
+	r := <-got
+	if r.query.Get("limit") != "5" || r.query.Get("sort") != "name" || r.query.Get("q") != "two words" || r.trace != "abc" {
+		t.Fatalf("sent %+v", r)
+	}
 }
 
 func TestBodyGoesToTheEditorWithAWaitingStateAndComesBackAsADiff(t *testing.T) {

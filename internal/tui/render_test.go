@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +166,20 @@ func TestSelectionKeepsMethodColoursAndStaysOnScreen(t *testing.T) {
 	// The band sits under each span rather than replacing their colours.
 	if !strings.Contains(selectedLine, selectedStyle(methodStyle(e.Method)).Render(pad(e.Method, 7))) {
 		t.Fatalf("selected row lost its method colour: %q", selectedLine)
+	}
+}
+
+func TestNewQueryRowsReadPastedQueryStrings(t *testing.T) {
+	type f = project.RequestField
+	for text, want := range map[string][]f{
+		"limit = 5":              {{Name: "limit", Value: "5"}},
+		"q=a%20b":                {{Name: "q", Value: "a%20b"}},
+		"?a=1&b=x+y&&flag&=lost": {{Name: "a", Value: "1"}, {Name: "b", Value: "x y"}, {Name: "flag"}},
+		"next=https%3A%2F%2Fx.test&id={{id}}&n=5%": {{Name: "next", Value: "https://x.test"}, {Name: "id", Value: "{{id}}"}, {Name: "n", Value: "5%"}},
+	} {
+		if got := queryPairs(text); !slices.Equal(got, want) {
+			t.Errorf("%q: %+v, want %+v", text, got, want)
+		}
 	}
 }
 

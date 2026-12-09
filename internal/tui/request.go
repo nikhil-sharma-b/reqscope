@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -382,6 +383,10 @@ func (m *Model) inputKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 			value := d.editing.String()
 			d.editing = nil
 			m.commitEdit(d, d.editKey, value)
+			if d.editKey == "add:query" || d.editKey == "add:header" {
+				// The add row stays selected, so enter starts the next row.
+				m.selectRow(d, d.editKey)
+			}
 		case "esc":
 			d.editing = nil
 		default:
@@ -599,6 +604,31 @@ func splitPair(text, sep string) (string, string) {
 	return strings.TrimSpace(text), ""
 }
 
+// queryPairs reads a new query row: one name=value, or a query string such
+// as ?a=1&b=2 pasted from an address, which adds each parameter with its
+// name and value decoded.
+func queryPairs(text string) []project.RequestField {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "?") && !strings.Contains(text, "&") {
+		name, value := splitPair(text, "=")
+		return []project.RequestField{{Name: name, Value: value}}
+	}
+	decode := func(s string) string {
+		if v, err := url.QueryUnescape(strings.TrimSpace(s)); err == nil {
+			return v
+		}
+		return strings.TrimSpace(s)
+	}
+	var fields []project.RequestField
+	for _, part := range strings.Split(strings.TrimPrefix(text, "?"), "&") {
+		name, value, _ := strings.Cut(part, "=")
+		if name = decode(name); name != "" {
+			fields = append(fields, project.RequestField{Name: name, Value: decode(value)})
+		}
+	}
+	return fields
+}
+
 func (m *Model) commitEdit(d *draft, key, value string) {
 	r := &d.request
 	kind, rest, _ := strings.Cut(key, ":")
@@ -649,8 +679,11 @@ func (m *Model) commitEdit(d *draft, key, value string) {
 		}
 		switch rest {
 		case "query":
-			name, v := splitPair(value, "=")
-			r.Query = append(r.Query, project.RequestField{Name: name, Value: v})
+			added := queryPairs(value)
+			r.Query = append(r.Query, added...)
+			if len(added) > 1 {
+				m.ok(fmt.Sprintf("%d query parameters added", len(added)))
+			}
 		case "header":
 			name, v := splitPair(value, ":")
 			r.Headers = append(r.Headers, project.RequestField{Name: name, Value: v})

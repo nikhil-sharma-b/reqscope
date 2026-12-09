@@ -12,16 +12,16 @@
 │ Path                                                    │ │ Not sent. Waiting for your answer.                       │
 │ petId            42                                     │ │                                                          │
 │                                                         │ │                                                          │
+│ Query  ?name=value in the URL                           │ │                                                          │
+│ + add                                                   │ │                                                          │
+│                                                         │ │                                                          │
 │ Headers  Name: value                                    │ │                                                          │
 │ Accept           application/json (default)             │ │                                                          │
 │ Authorization    ••••••••  {{secret:login}}             │ │                                                          │
+│ + add                                                   │ │                                                          │
 │                                                         │ │                                                          │
 │ Optional, not sent                                      │ │                                                          │
 │ expand           owner  (example)                       │ │                                                          │
-│                                                         │ │                                                          │
-│                                                         │ │                                                          │
-│                                                         │ │                                                          │
-│                                                         │ │                                                          │
 │                                                         │ │                                                          │
 │                                                         │ │                                                          │
 │                                                         │ │                                                          │
