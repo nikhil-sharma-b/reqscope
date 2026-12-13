@@ -818,7 +818,8 @@ An environment signs in once, and every request to its API then carries an
 access token: single requests, scenario steps and CLI sends alike. In the TUI,
 choose **Sign in…** from `:` (or **Sign-in…** on an environment under
 **Manage environments…**), pick the request that signs in (Reqscope suggests
-the likeliest, such as `POST /auth/login`) and type your details. Reqscope
+the likeliest, such as `POST /auth/login`) and type your details; a request
+whose contract takes no body asks for none and is sent without one. Reqscope
 sends them, finds the access token, refresh token and expiry in the response
 and shows what it found. Nothing is kept until you choose Done; **Pick the
 token fields myself…** and **Refresh another way…** cover responses it can't

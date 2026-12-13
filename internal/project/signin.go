@@ -892,6 +892,10 @@ func clipText(s string, n int) string {
 }
 
 func encodeSignInBody(contentType string, fields map[string]any) ([]byte, string, error) {
+	if len(fields) == 0 {
+		// A sign-in that takes no details sends no body.
+		return nil, "", nil
+	}
 	if contentType == formType {
 		v := url.Values{}
 		for k, x := range fields {
@@ -919,7 +923,7 @@ func normalizeKey(k string) string {
 }
 
 var (
-	accessNames  = []string{"accesstoken", "token", "jwt", "authtoken", "sessiontoken", "bearertoken", "apitoken", "authorizationtoken", "idtoken"}
+	accessNames  = []string{"accesstoken", "token", "jwt", "authtoken", "sessiontoken", "bearertoken", "apitoken", "authorizationtoken", "idtoken", "session", "sessionid", "sessionkey"}
 	refreshNames = []string{"refreshtoken"}
 	expiryNames  = []string{"expiresin", "expires", "expiresat", "expiry", "expiration", "exp"}
 )

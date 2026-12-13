@@ -201,9 +201,8 @@ func (m *Model) startSignIn(e project.Resource, ep *project.Endpoint, path strin
 		f.cfg = project.SignIn{Module: ep.ModuleID, Method: ep.Method, Path: ep.Path}
 		f.cfg.ContentType, f.names, f.kinds, f.samples = signInDetails(*ep)
 	} else {
+		// A typed path has no contract to say what it takes.
 		f.cfg = project.SignIn{Module: m.headerModule(e), Method: "POST", Path: path}
-	}
-	if len(f.names) == 0 {
 		f.names = []string{"username", "password"}
 	}
 	m.modal = m.signInForm(f)
@@ -321,16 +320,17 @@ func (m *Model) signInForm(f *signInFlow) *formModal {
 		keep.choice = 1
 	}
 	fields = append(fields, keep)
+	about := "Your details go only to " + f.env.Name + " and are never written to project files."
+	if len(f.names) == 0 {
+		about = "This request sends no details; Reqscope keeps the token it gets back."
+	}
 	form := &formModal{title: "Sign in to " + f.env.Name, label: "sign in", fields: fields,
-		note: []string{f.cfg.Method + " " + f.cfg.Path, "Your details go only to " + f.env.Name + " and are never written to project files."}}
+		note: []string{f.cfg.Method + " " + f.cfg.Path, about}}
 	form.submit = func(m *Model, form *formModal) (tea.Cmd, error) {
 		for i, name := range f.names {
 			f.values[name] = fields[i].value()
 		}
 		f.session = keep.value() == "session"
-		if len(f.details()) == 0 {
-			return nil, project.Fail("invalid_input", "type your sign-in details")
-		}
 		return m.trySignIn(f, form), nil
 	}
 	return form
@@ -475,7 +475,11 @@ func (m *Model) confirmSignIn(f *signInFlow) {
 	if a.ExpiresAt != nil && f.choice.AccessToken == a.AccessToken {
 		access += quiet.Render(" · expires in " + roughDuration(a.ExpiresAt.Sub(m.clock())))
 	}
-	lines := []string{okStyle.Render("✓ " + f.env.Name + " accepted your details"), "",
+	accepted := "✓ " + f.env.Name + " accepted your details"
+	if len(f.details()) == 0 {
+		accepted = "✓ " + f.env.Name + " signed you in"
+	}
+	lines := []string{okStyle.Render(accepted), "",
 		quiet.Render("Access token   ") + access}
 	if f.choice.RefreshToken != "" {
 		lines = append(lines, quiet.Render("Refresh token  ")+name(f.choice.RefreshToken))
@@ -678,12 +682,14 @@ func (m *Model) changeSignInDetails(e project.Resource) {
 	keep := *e.SignIn
 	f := &signInFlow{env: e, values: map[string]string{}, keep: &keep, session: m.signInStatus(e.ID).SessionOnly,
 		cfg: project.SignIn{Module: keep.Module, Method: keep.Method, Path: keep.Path, ContentType: keep.ContentType}}
+	found := false
 	for _, ep := range m.data.endpoints {
 		if ep.ModuleID == keep.Module && ep.Method == keep.Method && ep.Path == keep.Path {
 			_, f.names, f.kinds, f.samples = signInDetails(*ep)
+			found = true
 		}
 	}
-	if len(f.names) == 0 {
+	if !found {
 		f.names = []string{"username", "password"}
 	}
 	m.modal = m.signInForm(f)

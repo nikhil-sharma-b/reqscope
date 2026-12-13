@@ -464,3 +464,78 @@ func TestScenarioStepsUseTheSignInAndKeepItRenewed(t *testing.T) {
 		t.Fatalf("renewed token lost after the run: %+v", result.SignIn)
 	}
 }
+
+// guestServer hands out a session for a bare POST /auth/temporary and serves
+// other routes to the newest session as a bearer token. It records each
+// sign-in's body and content type.
+type guestServer struct {
+	mu            sync.Mutex
+	server        *httptest.Server
+	issued        int
+	valid         string
+	bodies, types []string
+}
+
+func newGuestServer(t *testing.T) *guestServer {
+	g := &guestServer{}
+	g.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/auth/temporary" {
+			b, _ := io.ReadAll(r.Body)
+			g.bodies, g.types = append(g.bodies, string(b)), append(g.types, r.Header.Get("Content-Type"))
+			g.issued++
+			g.valid = fmt.Sprintf("session-%d", g.issued)
+			json.NewEncoder(w).Encode(map[string]any{"session": g.valid, "user": "guest"})
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+g.valid {
+			w.WriteHeader(401)
+			return
+		}
+		io.WriteString(w, `{"items":[]}`)
+	}))
+	t.Cleanup(g.server.Close)
+	return g
+}
+
+func TestSignInWithoutDetailsSendsNoBodyAndKeepsTheSession(t *testing.T) {
+	g := newGuestServer(t)
+	root := requestWorkspace(t, g.server.URL)
+	vault := project.NewCredentials(&credentialStore{values: map[string]string{}})
+	attempt, err := vault.TrySignIn(context.Background(), root, "staging", project.SignIn{Module: "api", Method: "POST", Path: "/auth/temporary"}, map[string]any{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempt.AccessToken != "/session" {
+		t.Fatalf("session not found as the token: %+v", attempt)
+	}
+	if err := vault.FinishSignIn(root, attempt, project.SignIn{AccessToken: attempt.AccessToken, Renew: allRules}); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := vault.SignInStatus(root, "staging"); !status.SignedIn || !status.Details {
+		t.Fatalf("status = %+v", status)
+	}
+	result, err := project.Send(context.Background(), root, "staging", getItems, project.SendOptions{Credentials: vault})
+	if err != nil || result.Status != 200 {
+		t.Fatalf("session not sent: %+v %v", result, err)
+	}
+	g.mu.Lock()
+	g.valid = "expired"
+	g.mu.Unlock()
+	result, err = project.Send(context.Background(), root, "staging", getItems, project.SendOptions{Credentials: vault})
+	if err != nil || result.Status != 200 || result.SignIn == nil || result.SignIn.Renewed != "signed-in" {
+		t.Fatalf("did not sign in again: %+v %v", result, err)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.bodies) != 2 {
+		t.Fatalf("sign-ins = %d", len(g.bodies))
+	}
+	for i := range g.bodies {
+		if g.bodies[i] != "" || g.types[i] != "" {
+			t.Fatalf("sign-in %d sent body %q with type %q", i+1, g.bodies[i], g.types[i])
+		}
+	}
+}
