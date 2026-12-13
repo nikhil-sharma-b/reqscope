@@ -474,6 +474,10 @@ type guestServer struct {
 	issued        int
 	valid         string
 	bodies, types []string
+	// method, when set, is the only method the sign-in answers; others get
+	// a 404, as a router without that route would.
+	method  string
+	methods []string
 }
 
 func newGuestServer(t *testing.T) *guestServer {
@@ -483,6 +487,11 @@ func newGuestServer(t *testing.T) *guestServer {
 		defer g.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/auth/temporary" {
+			g.methods = append(g.methods, r.Method)
+			if g.method != "" && r.Method != g.method {
+				w.WriteHeader(404)
+				return
+			}
 			b, _ := io.ReadAll(r.Body)
 			g.bodies, g.types = append(g.bodies, string(b)), append(g.types, r.Header.Get("Content-Type"))
 			g.issued++
@@ -537,5 +546,37 @@ func TestSignInWithoutDetailsSendsNoBodyAndKeepsTheSession(t *testing.T) {
 		if g.bodies[i] != "" || g.types[i] != "" {
 			t.Fatalf("sign-in %d sent body %q with type %q", i+1, g.bodies[i], g.types[i])
 		}
+	}
+}
+
+func TestSignInWithGETSendsNoDetails(t *testing.T) {
+	g := newGuestServer(t)
+	g.mu.Lock()
+	g.method = "GET"
+	g.mu.Unlock()
+	root := requestWorkspace(t, g.server.URL)
+	vault := project.NewCredentials(&credentialStore{values: map[string]string{}})
+	cfg := project.SignIn{Module: "api", Method: "GET", Path: "/auth/temporary"}
+	if _, err := vault.TrySignIn(context.Background(), root, "staging", cfg, map[string]any{"user": "guest"}, false); err == nil || !strings.Contains(err.Error(), "GET sign-in sends no details") {
+		t.Fatalf("details sent with a GET: %v", err)
+	}
+	attempt, err := vault.TrySignIn(context.Background(), root, "staging", cfg, map[string]any{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.FinishSignIn(root, attempt, project.SignIn{AccessToken: attempt.AccessToken, Renew: allRules}); err != nil {
+		t.Fatal(err)
+	}
+	g.mu.Lock()
+	g.valid = "expired"
+	g.mu.Unlock()
+	result, err := project.Send(context.Background(), root, "staging", getItems, project.SendOptions{Credentials: vault})
+	if err != nil || result.Status != 200 || result.SignIn == nil || result.SignIn.Renewed != "signed-in" {
+		t.Fatalf("did not sign in again: %+v %v", result, err)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if strings.Join(g.methods, " ") != "GET GET" {
+		t.Fatalf("sign-in methods = %v", g.methods)
 	}
 }

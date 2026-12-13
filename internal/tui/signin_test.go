@@ -228,21 +228,7 @@ paths:
 `
 
 func TestSignInWithoutDetailsAsksForNone(t *testing.T) {
-	valid := ""
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/auth/temporary" {
-			valid = "session-1"
-			io.WriteString(w, `{"session":"session-1"}`)
-			return
-		}
-		if r.Header.Get("Authorization") != "Bearer "+valid {
-			w.WriteHeader(401)
-			return
-		}
-		io.WriteString(w, `[]`)
-	}))
-	t.Cleanup(server.Close)
+	server := guestAPI(t, "POST")
 	root := specWorkspace(t, server.URL, guestSpec)
 	vault := project.NewCredentials(&memoryStore{values: map[string]string{}})
 	m := newCredentialModel(t, root, vault)
@@ -262,4 +248,88 @@ func TestSignInWithoutDetailsAsksForNone(t *testing.T) {
 	if err != nil || result.Status != 200 {
 		t.Fatalf("request after sign-in: %+v %v", result, err)
 	}
+}
+
+// guestAPI hands out a session to method on /auth/temporary and serves
+// other paths to it as a bearer token. Another method gets a 404.
+func guestAPI(t *testing.T, method string) *httptest.Server {
+	var mu sync.Mutex
+	valid := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/auth/temporary" {
+			if r.Method != method {
+				w.WriteHeader(404)
+				return
+			}
+			valid = "session-1"
+			io.WriteString(w, `{"session":"session-1"}`)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+valid {
+			w.WriteHeader(401)
+			return
+		}
+		io.WriteString(w, `[]`)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// wantItems sends GET /items to staging and wants it accepted.
+func wantItems(t *testing.T, root string, vault *project.Credentials) {
+	t.Helper()
+	result, err := project.Send(context.Background(), root, "staging", project.RequestDraft{Module: "api", Method: "GET", URL: "/items"}, project.SendOptions{Credentials: vault, Interactive: true})
+	if err != nil || result.Status != 200 {
+		t.Fatalf("request after sign-in: %+v %v", result, err)
+	}
+}
+
+func TestSignInTypedPathTakesAMethod(t *testing.T) {
+	server := guestAPI(t, "GET")
+	root := workspace(t, server.URL, "staging", true)
+	vault := project.NewCredentials(&memoryStore{values: map[string]string{}})
+	m := newCredentialModel(t, root, vault)
+	openSignIn(t, m)
+	moveTo(t, m, "Type its path…")
+	press(m, "enter")
+	typeText(m, "get /auth/temporary")
+	press(m, "enter")
+	wantScreen(t, m, "GET /auth/temporary", "sends no details")
+	rejectScreen(t, m, "Username", "Password")
+	press(m, "enter")
+	wantScreen(t, m, "staging signed you in")
+	press(m, "enter")
+	wantScreen(t, m, "Signed in to staging")
+	wantItems(t, root, vault)
+}
+
+func TestSignInOffersSavedRequests(t *testing.T) {
+	server := guestAPI(t, "GET")
+	root := workspace(t, server.URL, "staging", true)
+	saveCase(t, root, "Guest session", project.RequestDraft{Module: "api", Method: "GET", URL: "/auth/temporary", BodyType: "raw", Auth: "none"})
+	saveCase(t, root, "Log in", project.RequestDraft{Module: "api", Method: "POST", URL: "/auth/login", BodyType: "json", Body: `{"email":"dev@example.com","rememberMe":true}`})
+	saveCase(t, root, "One item", project.RequestDraft{Module: "api", Method: "GET", URL: "/items/1", BodyType: "raw"})
+	vault := project.NewCredentials(&memoryStore{values: map[string]string{}})
+	m := newCredentialModel(t, root, vault)
+	openSignIn(t, m)
+	wantScreen(t, m, "POST /auth/login", "Log in", "GET /auth/temporary", "Guest session")
+	rejectScreen(t, m, "GET /items/1")
+	if !selected(m, "POST /auth/login") {
+		t.Fatalf("the login request is not suggested first:\n%s", screen(m))
+	}
+	press(m, "enter")
+	wantScreen(t, m, "Email", "Remember me", "dev@example.com")
+	press(m, "esc")
+	openSignIn(t, m)
+	moveTo(t, m, "GET /auth/temporary")
+	press(m, "enter")
+	wantScreen(t, m, "sends no details")
+	press(m, "enter")
+	wantScreen(t, m, "staging signed you in")
+	press(m, "enter")
+	wantScreen(t, m, "Signed in to staging")
+	wantItems(t, root, vault)
 }

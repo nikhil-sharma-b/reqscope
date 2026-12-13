@@ -84,7 +84,9 @@ const formType = "application/x-www-form-urlencoded"
 
 var schemeName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*$`)
 
-func validSignInPath(p string) bool {
+// ValidSignInPath says whether p can be a sign-in or refresh path: it starts
+// with one slash and has no query, placeholder, space or dot segment.
+func ValidSignInPath(p string) bool {
 	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsAny(p, "?#{}\\ \r\n\t") {
 		return false
 	}
@@ -100,11 +102,15 @@ func validSignInType(ct string) bool { return ct == "" || ct == "application/jso
 
 func validateSignIn(s SignIn) error {
 	switch strings.ToUpper(s.Method) {
+	case "GET":
+		if s.ContentType != "" {
+			return Fail("invalid_input", "a GET sign-in sends no details")
+		}
 	case "POST", "PUT", "PATCH":
 	default:
-		return Fail("invalid_input", "sign-in method must be POST, PUT or PATCH")
+		return Fail("invalid_input", "sign-in method must be GET, POST, PUT or PATCH")
 	}
-	if strings.TrimSpace(s.Module) == "" || !validSignInPath(s.Path) || !validSignInType(s.ContentType) {
+	if strings.TrimSpace(s.Module) == "" || !ValidSignInPath(s.Path) || !validSignInType(s.ContentType) {
 		return Fail("invalid_input", "sign-in requires a module, a path such as /auth/login and a JSON or form body")
 	}
 	if s.AccessToken == "" || !validPointer(s.AccessToken) || !validPointer(s.RefreshToken) || !validPointer(s.ExpiresIn) {
@@ -132,7 +138,7 @@ func validateSignIn(s SignIn) error {
 		default:
 			return Fail("invalid_input", "refresh method must be GET, POST, PUT or PATCH")
 		}
-		if !validSignInPath(r.Path) || !validSignInType(r.ContentType) || r.Field != "" && !secretName.MatchString(r.Field) {
+		if !ValidSignInPath(r.Path) || !validSignInType(r.ContentType) || r.Field != "" && !secretName.MatchString(r.Field) {
 			return Fail("invalid_input", "refresh requires a path such as /auth/refresh and a JSON or form body")
 		}
 		for k, v := range r.Fields {
@@ -403,6 +409,9 @@ func (c *Credentials) TrySignIn(ctx context.Context, root, env string, cfg SignI
 	probe.AccessToken, probe.RefreshToken, probe.ExpiresIn, probe.Refresh = "/token", "", "", nil
 	if err := validateSignIn(probe); err != nil {
 		return nil, err
+	}
+	if cfg.Method == "GET" && len(details) > 0 {
+		return nil, Fail("invalid_input", "a GET sign-in sends no details")
 	}
 	secrets := secretDetailNames(details)
 	c.rememberDetails(details, secrets)

@@ -117,75 +117,182 @@ func (m *Model) openSignIn(envID string) {
 func signInScore(ep *project.Endpoint) int {
 	summary, _ := ep.Operation["summary"].(string)
 	opID, _ := ep.Operation["operationId"].(string)
-	text := strings.ToLower(ep.Path + " " + summary + " " + opID)
+	return signInTextScore(ep.Path + " " + summary + " " + opID)
+}
+
+// signInTextScore ranks how likely a request described by text signs in.
+func signInTextScore(text string) int {
+	text = strings.ToLower(text)
 	for _, word := range []string{"refresh", "logout", "log out", "signout", "sign-out", "sign out", "register", "signup", "sign-up", "sign up", "reset", "forgot", "verify"} {
 		if strings.Contains(text, word) {
 			return 0
 		}
 	}
-	for score, words := range map[int][]string{3: {"login", "log in", "signin", "sign-in", "sign_in", "sign in"}, 2: {"authenticate", "session", "token"}, 1: {"auth"}} {
-		for _, w := range words {
+	// Strongest first: "/auth/login" is a login, not just auth.
+	for _, rank := range []struct {
+		score int
+		words []string
+	}{{3, []string{"login", "log in", "signin", "sign-in", "sign_in", "sign in"}}, {2, []string{"authenticate", "session", "token"}}, {1, []string{"auth"}}} {
+		for _, w := range rank.words {
 			if strings.Contains(text, w) {
-				return score
+				return rank.score
 			}
 		}
 	}
 	return 0
 }
 
-// signInEndpoints are the requests that could sign in to e: those with a
-// body, on an API e has an address for, likeliest first.
-func (m *Model) signInEndpoints(e project.Resource) (likely, rest []*project.Endpoint) {
-	for _, ep := range m.data.endpoints {
-		switch ep.Method {
-		case "POST", "PUT", "PATCH":
-		default:
-			continue
+// signInCandidate is a request that could sign in: a contract endpoint or a
+// saved request, with the details it takes.
+type signInCandidate struct {
+	cfg            project.SignIn
+	meta           string
+	score          int
+	names          []string
+	kinds, samples map[string]string
+}
+
+// signInMethod says whether a request sent with method can sign in.
+func signInMethod(method string) bool {
+	switch method {
+	case "GET", "POST", "PUT", "PATCH":
+		return true
+	}
+	return false
+}
+
+// signInCandidates are the requests that could sign in to e, on an API e has
+// an address for, likeliest first: contract endpoints, then saved requests
+// the contracts don't have. A GET is offered only when it looks like a
+// sign-in.
+func (m *Model) signInCandidates(e project.Resource) (likely, rest []signInCandidate) {
+	seen := map[string]bool{}
+	add := func(c signInCandidate) {
+		key := c.cfg.Module + " " + c.cfg.Method + " " + c.cfg.Path
+		if seen[key] || !signInMethod(c.cfg.Method) || !project.ValidSignInPath(c.cfg.Path) || strings.TrimSpace(e.BaseURLs[c.cfg.Module]) == "" {
+			return
 		}
-		if strings.TrimSpace(e.BaseURLs[ep.ModuleID]) == "" {
-			continue
-		}
-		if signInScore(ep) > 0 {
-			likely = append(likely, ep)
-		} else {
-			rest = append(rest, ep)
+		seen[key] = true
+		switch {
+		case c.score > 0:
+			likely = append(likely, c)
+		case c.cfg.Method != "GET":
+			rest = append(rest, c)
 		}
 	}
+	for _, ep := range m.data.endpoints {
+		summary, _ := ep.Operation["summary"].(string)
+		c := signInCandidate{cfg: project.SignIn{Module: ep.ModuleID, Method: ep.Method, Path: ep.Path}, meta: summary, score: signInScore(ep)}
+		c.cfg.ContentType, c.names, c.kinds, c.samples = signInDetails(*ep)
+		add(c)
+	}
+	for _, saved := range m.data.cases {
+		d := saved.Request
+		contentType, names, kinds, samples, ok := savedDetails(d)
+		if !ok {
+			continue
+		}
+		path := m.savedPath(d)
+		add(signInCandidate{cfg: project.SignIn{Module: d.Module, Method: strings.ToUpper(d.Method), Path: path, ContentType: contentType},
+			meta: saved.Name, score: signInTextScore(path + " " + saved.Name), names: names, kinds: kinds, samples: samples})
+	}
+	byPath := func(a, b signInCandidate) bool {
+		if a.cfg.Path != b.cfg.Path {
+			return a.cfg.Path < b.cfg.Path
+		}
+		return a.cfg.Method < b.cfg.Method
+	}
 	sort.Slice(likely, func(i, j int) bool {
-		if a, b := signInScore(likely[i]), signInScore(likely[j]); a != b {
+		if a, b := likely[i].score, likely[j].score; a != b {
 			return a > b
 		}
-		return likely[i].Path < likely[j].Path
+		return byPath(likely[i], likely[j])
 	})
-	sort.Slice(rest, func(i, j int) bool { return rest[i].Path+rest[i].Method < rest[j].Path+rest[j].Method })
+	sort.Slice(rest, func(i, j int) bool { return byPath(rest[i], rest[j]) })
 	return likely, rest
+}
+
+// savedPath is where a saved request goes: its URL, or its endpoint's path.
+func (m *Model) savedPath(d project.RequestDraft) string {
+	if d.URL == "" {
+		if ep := m.data.endpoints[d.EndpointID]; ep != nil {
+			return ep.Path
+		}
+	}
+	return d.URL
+}
+
+// savedDetails are the details a saved request sends, read from its body:
+// the fields of a form or of a JSON object, or none for an empty body. ok
+// is false for a body sign-in can't send, such as a file or plain text.
+func savedDetails(d project.RequestDraft) (contentType string, names []string, kinds, samples map[string]string, ok bool) {
+	kinds, samples = map[string]string{}, map[string]string{}
+	empty := strings.TrimSpace(d.Body) == "" && len(d.Form) == 0 && d.BodyFile == ""
+	switch {
+	case strings.ToUpper(d.Method) == "GET" || empty:
+		return "", nil, kinds, samples, empty
+	case d.BodyType == "form":
+		for _, f := range d.Form {
+			if f.File != "" {
+				return "", nil, kinds, samples, false
+			}
+			names = append(names, f.Name)
+			samples[f.Name] = f.Value
+		}
+		return formMedia, names, kinds, samples, true
+	case d.BodyType == "multipart" || d.BodyFile != "":
+		return "", nil, kinds, samples, false
+	}
+	dec := json.NewDecoder(strings.NewReader(d.Body))
+	dec.UseNumber()
+	var body map[string]any
+	if dec.Decode(&body) != nil {
+		return "", nil, kinds, samples, false
+	}
+	names, kinds, samples = bodyDetails(body)
+	return "", names, kinds, samples, true
+}
+
+// typedSignIn reads a typed sign-in request: a path, sent as a POST, or a
+// method and path such as GET /auth/temporary.
+func typedSignIn(text string) (method, path string) {
+	text, method = strings.TrimSpace(text), "POST"
+	if word, rest, ok := strings.Cut(text, " "); ok && signInMethod(strings.ToUpper(word)) {
+		text, method = strings.TrimSpace(rest), strings.ToUpper(word)
+	}
+	return method, "/" + strings.TrimLeft(text, "/")
 }
 
 // pickSignInRequest asks which request signs in.
 func (m *Model) pickSignInRequest(e project.Resource) {
-	likely, rest := m.signInEndpoints(e)
+	likely, rest := m.signInCandidates(e)
 	c := &choiceModal{title: "Sign in to " + e.Name, enterLabel: "choose",
 		lines: []string{"Which request signs you in?", quiet.Render("Reqscope sends it with your details, keeps the token it gets back, and adds it to every request to " + e.Name + ".")}}
-	add := func(ep *project.Endpoint, gap bool) {
-		summary, _ := ep.Operation["summary"].(string)
-		c.options = append(c.options, choiceOption{label: ep.Method + " " + ep.Path, meta: summary, gap: gap,
-			run: func(m *Model) tea.Cmd { m.startSignIn(e, ep, ""); return nil }})
+	add := func(s signInCandidate, gap bool) {
+		c.options = append(c.options, choiceOption{label: s.cfg.Method + " " + s.cfg.Path, meta: s.meta, gap: gap,
+			run: func(m *Model) tea.Cmd { m.startSignIn(e, s.cfg, s.names, s.kinds, s.samples); return nil }})
 	}
-	for _, ep := range likely {
-		add(ep, false)
+	for _, s := range likely {
+		add(s, false)
 	}
-	for i, ep := range rest {
-		add(ep, i == 0 && len(likely) > 0)
+	for i, s := range rest {
+		add(s, i == 0 && len(likely) > 0)
 	}
 	c.options = append(c.options, choiceOption{label: "Type its path…", gap: len(c.options) > 0, run: func(m *Model) tea.Cmd {
 		m.modal = &promptModal{title: "Sign in to " + e.Name, label: "next", input: newInput("", "/auth/login"),
-			note: []string{"The path of the request that signs you in. Reqscope sends it as a POST to " + e.Name + "."},
-			submit: func(m *Model, path string) (tea.Cmd, error) {
-				path = "/" + strings.TrimLeft(strings.TrimSpace(path), "/")
+			note: []string{"The path of the request that signs you in. Reqscope sends it as a POST to " + e.Name + ";",
+				"start with GET, PUT or PATCH to send it another way, as in GET /auth/temporary."},
+			submit: func(m *Model, text string) (tea.Cmd, error) {
+				method, path := typedSignIn(text)
 				if path == "/" {
 					return nil, project.Fail("invalid_input", "type the path, such as /auth/login")
 				}
-				m.startSignIn(e, nil, path)
+				// A typed path has no contract to say what it takes.
+				names := []string{"username", "password"}
+				if method == "GET" {
+					names = nil
+				}
+				m.startSignIn(e, project.SignIn{Module: m.headerModule(e), Method: method, Path: path}, names, nil, nil)
 				return nil, nil
 			}}
 		return nil
@@ -193,25 +300,19 @@ func (m *Model) pickSignInRequest(e project.Resource) {
 	m.modal = c.open()
 }
 
-// startSignIn opens the details form for the request that signs in: the
-// endpoint picked, or a typed path.
-func (m *Model) startSignIn(e project.Resource, ep *project.Endpoint, path string) {
-	f := &signInFlow{env: e, values: map[string]string{}}
-	if ep != nil {
-		f.cfg = project.SignIn{Module: ep.ModuleID, Method: ep.Method, Path: ep.Path}
-		f.cfg.ContentType, f.names, f.kinds, f.samples = signInDetails(*ep)
-	} else {
-		// A typed path has no contract to say what it takes.
-		f.cfg = project.SignIn{Module: m.headerModule(e), Method: "POST", Path: path}
-		f.names = []string{"username", "password"}
-	}
-	m.modal = m.signInForm(f)
+// startSignIn opens the details form for the request cfg names, asking for
+// the details names lists.
+func (m *Model) startSignIn(e project.Resource, cfg project.SignIn, names []string, kinds, samples map[string]string) {
+	m.modal = m.signInForm(&signInFlow{env: e, values: map[string]string{}, cfg: cfg, names: names, kinds: kinds, samples: samples})
 }
 
 // signInDetails are the fields a sign-in request's body takes, from its
 // contract: their names, kinds and example values.
 func signInDetails(ep project.Endpoint) (contentType string, names []string, kinds, samples map[string]string) {
 	kinds, samples = map[string]string{}, map[string]string{}
+	if ep.Method == "GET" {
+		return
+	}
 	d, fields := project.EndpointDraft(ep)
 	if d.ContentType == formMedia {
 		contentType = formMedia
@@ -226,6 +327,14 @@ func signInDetails(ep project.Endpoint) (contentType string, names []string, kin
 		return
 	}
 	sample, _ := project.BodySample(ep).(map[string]any)
+	names, kinds, samples = bodyDetails(sample)
+	return
+}
+
+// bodyDetails are a JSON body's fields as sign-in details: their names,
+// kinds and example values.
+func bodyDetails(sample map[string]any) (names []string, kinds, samples map[string]string) {
+	kinds, samples = map[string]string{}, map[string]string{}
 	for _, name := range sortedKeys(sample) {
 		switch v := sample[name].(type) {
 		case bool:
@@ -682,17 +791,31 @@ func (m *Model) changeSignInDetails(e project.Resource) {
 	keep := *e.SignIn
 	f := &signInFlow{env: e, values: map[string]string{}, keep: &keep, session: m.signInStatus(e.ID).SessionOnly,
 		cfg: project.SignIn{Module: keep.Module, Method: keep.Method, Path: keep.Path, ContentType: keep.ContentType}}
-	found := false
+	f.names, f.kinds, f.samples = m.detailsFor(keep)
+	m.modal = m.signInForm(f)
+}
+
+// detailsFor are the details the request cfg names takes: from its contract,
+// else from a saved request, else a username and password. A GET takes none.
+func (m *Model) detailsFor(cfg project.SignIn) (names []string, kinds, samples map[string]string) {
+	if cfg.Method == "GET" {
+		return nil, nil, nil
+	}
 	for _, ep := range m.data.endpoints {
-		if ep.ModuleID == keep.Module && ep.Method == keep.Method && ep.Path == keep.Path {
-			_, f.names, f.kinds, f.samples = signInDetails(*ep)
-			found = true
+		if ep.ModuleID == cfg.Module && ep.Method == cfg.Method && ep.Path == cfg.Path {
+			_, names, kinds, samples = signInDetails(*ep)
+			return
 		}
 	}
-	if !found {
-		f.names = []string{"username", "password"}
+	for _, saved := range m.data.cases {
+		d := saved.Request
+		if d.Module == cfg.Module && strings.ToUpper(d.Method) == cfg.Method && m.savedPath(d) == cfg.Path {
+			if _, names, kinds, samples, ok := savedDetails(d); ok {
+				return names, kinds, samples
+			}
+		}
 	}
-	m.modal = m.signInForm(f)
+	return []string{"username", "password"}, nil, nil
 }
 
 // renewalRules switches each renewal rule on or off.
