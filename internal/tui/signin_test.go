@@ -75,9 +75,15 @@ func shopServer(t *testing.T) (*httptest.Server, func() []string) {
 
 func shopWorkspace(t *testing.T, url string) string {
 	t.Helper()
+	return specWorkspace(t, url, shopSpec)
+}
+
+// specWorkspace imports spec and points staging at url, approved.
+func specWorkspace(t *testing.T, url, specText string) string {
+	t.Helper()
 	root := workspace(t, url, "staging", true)
-	file := filepath.Join(t.TempDir(), "shop.yaml")
-	os.WriteFile(file, []byte(shopSpec), 0600)
+	file := filepath.Join(t.TempDir(), "spec.yaml")
+	os.WriteFile(file, []byte(specText), 0600)
 	spec, err := project.ImportSpecification(root, file, false)
 	if err != nil {
 		t.Fatal(err)
@@ -210,4 +216,50 @@ func TestUnauthorizedResponseOffersToSetUpSignIn(t *testing.T) {
 	press(m, "enter")
 	wantScreen(t, m, "Which request signs you in?")
 	_ = strings.Contains
+}
+
+const guestSpec = `openapi: 3.1.0
+info: {title: Guest, version: '1'}
+paths:
+  /auth/temporary:
+    post: {summary: Start a guest session, responses: {'200': {description: OK}}}
+  /items:
+    get: {summary: List items, responses: {'200': {description: OK}}}
+`
+
+func TestSignInWithoutDetailsAsksForNone(t *testing.T) {
+	valid := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/auth/temporary" {
+			valid = "session-1"
+			io.WriteString(w, `{"session":"session-1"}`)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+valid {
+			w.WriteHeader(401)
+			return
+		}
+		io.WriteString(w, `[]`)
+	}))
+	t.Cleanup(server.Close)
+	root := specWorkspace(t, server.URL, guestSpec)
+	vault := project.NewCredentials(&memoryStore{values: map[string]string{}})
+	m := newCredentialModel(t, root, vault)
+	openSignIn(t, m)
+	moveTo(t, m, "POST /auth/temporary")
+	press(m, "enter")
+	wantScreen(t, m, "sends no details", "Keep them")
+	rejectScreen(t, m, "Username", "Password")
+	press(m, "enter")
+	wantScreen(t, m, "staging signed you in", "session")
+	rejectScreen(t, m, "session-1", "your details")
+	press(m, "enter")
+	wantScreen(t, m, "Signed in to staging")
+	s, _ := project.Load(root)
+	e, _ := s.Resolve("staging")
+	result, err := project.Send(context.Background(), root, "staging", project.RequestDraft{Module: e.SignIn.Module, Method: "GET", URL: "/items"}, project.SendOptions{Credentials: vault, Interactive: true})
+	if err != nil || result.Status != 200 {
+		t.Fatalf("request after sign-in: %+v %v", result, err)
+	}
 }
